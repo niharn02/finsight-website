@@ -938,13 +938,15 @@ dialog#exp-dlg{width:min(32rem,calc(100vw - 2rem))}
 .exp-pdf{background:#e11d48}.exp-csv{background:#059669}
 @media(max-width:520px){.exp-fmt,.exp-dates{grid-template-columns:1fr}}
 </style><script>
-// Require a handoff-created Supabase access token before displaying the dashboard.
+// Require an approved handoff-created token before revealing the dashboard.
 (function(){
  const token=sessionStorage.getItem('finsight_access_token');
- if(!token){location.replace('/sign_in.html?return='+encodeURIComponent(location.origin));return;}
- // Attach the bearer token to same-origin financial API requests.
- const originalFetch=window.fetch.bind(window);
  const signInUrl='/sign_in.html?return='+encodeURIComponent(location.origin);
+ if(!token){location.replace(signInUrl);return;}
+ // Keep the page hidden until the server confirms approval, so rejected users
+ // cannot interact with the dashboard while the check is in progress.
+ document.documentElement.style.visibility='hidden';
+ const originalFetch=window.fetch.bind(window);
  window.fetch=async function(input,init={}){
   const url=typeof input==='string'?input:(input&&input.url)||'';
   const isApi=url.startsWith('/api/');
@@ -954,7 +956,7 @@ dialog#exp-dlg{width:min(32rem,calc(100vw - 2rem))}
    init={...init,headers};
   }
   const response=await originalFetch(input,init);
-  // An expired session (401) or revoked/unapproved access (403 access_blocked) ends the session.
+  // Expired sessions and blocked approval status force a clean sign-in.
   if(isApi&&(response.status===401||response.status===403)){
    let blocked=response.status===401;
    if(response.status===403){try{blocked=(await response.clone().json()).status==='access_blocked'}catch(e){}}
@@ -962,6 +964,15 @@ dialog#exp-dlg{width:min(32rem,calc(100vw - 2rem))}
   }
   return response;
  };
+ // Approval preflight runs before revealing any dashboard content.
+ originalFetch('/api/access/status',{headers:{Authorization:'Bearer '+token},cache:'no-store'})
+  .then(async response=>{
+   if(!response.ok){sessionStorage.removeItem('finsight_access_token');location.replace(signInUrl);return;}
+   const status=await response.json();
+   if(status.status!=='approved'){sessionStorage.removeItem('finsight_access_token');location.replace(signInUrl);return;}
+   document.documentElement.style.visibility='';
+  })
+  .catch(()=>{sessionStorage.removeItem('finsight_access_token');location.replace(signInUrl);});
 })();
 </script>
 
