@@ -86,6 +86,14 @@ def start_handoff():
         "return_origin",
         _render_origin() or "http://localhost:5000",
     )
+    # Validate the requested post-login page against a fixed allowlist.
+    allowed_return_pages = {
+        "dashboard", "dashboard.html", "transactions.html",
+        "analytics.html", "budget.html", "admin_access.html",
+    }
+    return_page = payload.get("return_page", "dashboard")
+    if not isinstance(return_page, str) or return_page not in allowed_return_pages:
+        return_page = "dashboard"
 
     if (
         not isinstance(target_origin, str)
@@ -196,7 +204,7 @@ def start_handoff():
         return _cors(
             jsonify(
                 redirect_url=(
-                    f"{target_origin}/auth/handoff/consume?code={code}"
+                    f"{target_origin}/auth/handoff/consume?code={code}&next={return_page}"
                 )
             ),
             origin,
@@ -327,7 +335,12 @@ def consume_page():
 <script>
 (async()=>{
     const status=document.getElementById('status');
-    const code=new URLSearchParams(location.search).get('code');
+    const params=new URLSearchParams(location.search);
+    const code=params.get('code');
+    // The server only emits a validated destination page name.
+    const allowedNext=new Set(['dashboard','dashboard.html','transactions.html','analytics.html','budget.html','admin_access.html']);
+    const next=params.get('next');
+    const destination=allowedNext.has(next)?('/'+next):'/dashboard';
 
     history.replaceState({},'',location.pathname);
 
@@ -354,7 +367,7 @@ def consume_page():
             d.access_token
         );
 
-        location.replace('/dashboard');
+        location.replace(destination);
     }catch(e){
         status.textContent=
             e.message+' — return to FinSight sign-in and try again.';
