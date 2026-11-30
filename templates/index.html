@@ -1374,10 +1374,10 @@ const kpi=(label,val,icon,foot)=>kcard(label,val,icon,'',label==='Total allocate
 function renderBu(){
  const rows=Object.keys(CATS).map(c=>{const l=CATS[c].limit,s=spentBy(c);return{name:c,l,s,rem:l-s,pct:l?s/l*100:0,st:bstat(s,l)}});
  const alloc=rows.reduce((a,r)=>a+r.l,0),spent=rows.reduce((a,r)=>a+r.s,0),rem=alloc-spent,pct=alloc?spent/alloc*100:0;
- const near=rows.filter(r=>r.st==='warn').length,over=rows.filter(r=>r.st==='over'||r.st==='overspent').length,mark=DAY/DIM*100;
+ const over=rows.filter(r=>r.st==='over'||r.st==='overspent').length,mark=DAY/DIM*100;
  $('#bu-hero').innerHTML=`<div class="fs-hero-glow" aria-hidden="true"></div><div class="fs-hero-g"><div><p class="fs-hero-l">Monthly budget overview</p><p class="fs-hero-big">${inr(spent)}</p><p class="fs-hero-s">spent of <b>${inr(alloc)}</b> allocated</p>
   <div class="fs-hero-bw"><div class="fs-hero-track" role="progressbar" aria-label="Overall budget utilisation" aria-valuenow="${pct.toFixed(1)}" aria-valuemin="0" aria-valuemax="100"><div class="fs-hero-fill" style="width:${Math.min(100,pct)}%"></div><div class="fs-hero-mark" aria-hidden="true" style="left:${mark}%"></div></div><div class="fs-hero-meta"><span class="fs-num">${pct.toFixed(1)}% utilised</span><span>Day ${DAY} of ${DIM}</span></div></div></div>
-  <dl class="fs-hero-tiles"><div class="fs-hero-tile"><dt>Remaining</dt><dd>${inr(rem)}</dd></div><div class="fs-hero-tile"><dt>${DAY>=DIM?(rem>=0?'Under budget':'Over budget'):'Safe to spend / day'}</dt><dd>${DAY>=DIM?inr(Math.abs(rem)):inr(Math.max(0,rem)/(DIM-DAY))}</dd></div><div class="fs-hero-tile"><dt>Approaching</dt><dd style="color:var(--color-amber-300,#ffd236)">${near}</dd></div><div class="fs-hero-tile"><dt>Exceeded</dt><dd style="color:var(--color-rose-300,#ffa2ae)">${over}</dd></div></dl></div>`;
+  <dl class="fs-hero-tiles"><div class="fs-h<dl class="fs-hero-tiles"><div class="fs-hero-tile"><dt>Remaining</dt><dd>${inr(rem)}</dd></div><div class="fs-hero-tile"><dt>Budget Utilisation</dt><dd>${pct.toFixed(1)}%</dd></div><div class="fs-hero-tile"><dt>Safe to spend / day</dt><dd>${inr(rem>0?rem/Math.max(1,DIM-DAY+1):0)}</dd></div><div class="fs-hero-tile"><dt>Exceeded</dt><dd style="color:var(--color-rose-300,#ffa2ae)">${over}</dd></div></dl></div>;
  $('#bu-kpis').innerHTML=kpi('Total allocated',inr(alloc),'wallet',`${rows.length} ${rows.length===1?'category':'categories'}`)+kpi('Total spent',inr(spent),'receipt','This month')+kpi('Remaining',inr(rem),'piggy',`<span style="font-weight:500;color:${rem>=0?'var(--success)':'var(--destructive)'}">${rem>=0?'Available to spend':'Over allocation'}</span>`)+kpi('Overall utilisation',`${pct.toFixed(1)}%`,'gauge',`<div class="fs-bar" role="progressbar" aria-label="Overall utilisation" aria-valuenow="${pct.toFixed(1)}" aria-valuemin="0" aria-valuemax="100"><span style="width:${Math.min(100,pct)}%;background:${BST[bstat(spent,alloc)].bar}"></span></div>`);
  $('#bu-grid').innerHTML=rows.map(r=>{const b=BST[r.st];
   return `<li class="fs-bc ${b.ring}"><div class="fs-between" style="align-items:flex-start"><div class="fs-row">${icoBox(r.name)}<div style="min-width:0"><h3 class="fs-bc-n">${esc(r.name)}</h3><span class="fs-bd ${b.badge}">${svg(ICONS[b.icon])}${b.label}</span></div></div><button type="button" class="fs-edit" data-edit="${esc(r.name)}" aria-label="Edit ${esc(r.name)} budget">${svg(ICONS.pencil)}</button></div>
@@ -1767,17 +1767,12 @@ function anRender(roll=true){
  const rangeValid=D.from<=D.to, from=D.from, to=D.to; // Define range values locally to avoid scope errors.
  {const f=D.from<=D.to?fdate(D.from):'No matching dates',t=D.from<=D.to?fdate(D.to):'';$('#an-sub').textContent=`${f}${t&&t!==f?' to '+t:''} · ${D.global.month<0?'Year '+D.global.year:MF[D.global.month]+' '+D.global.year}`;$('#an-period-notice').textContent=`Reporting period: ${D.global.month<0?'All months in '+D.global.year:MF[D.global.month]+' '+D.global.year}. The KPIs, category share, weekly and daily patterns, payment methods, and top expenses follow this top-bar selection. The monthly trend ends at the selected period and shows the previous ${anTrN-1} month${anTrN===2?'':'s'} as context.`}
  $('#an-fsum').textContent=`${D.n} ${D.n===1?'transaction':'transactions'} · ${inr(D.total)}`;
- const under=D.avgMonth<=D.budget,pc=D.budget?Math.abs((D.budget-D.avgMonth)/D.budget*100):0,top=D.cats[0];
+ const top=D.cats[0];
  $('#an-stats').innerHTML=kcard('Total spent',inr(D.total),'wallet',`${D.n} transactions`,true)
-  +kcard('Avg. per month',inr(D.avgMonth),'calendar','',false,`<span class="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 font-medium tabular-nums ${under?'bg-success/10 text-success':'bg-destructive/10 text-destructive'}">${AR(!under)}${pc.toFixed(1)}%</span><span class="text-muted-foreground">vs monthly budget</span>`)
+  +kcard('Avg. per month',inr(D.avgMonth),'calendar','',false,`<span class="inline-flex it $('#an-stats').innerHTML=kcard('Total spent',inr(D.total),'wallet',`${D.n} transactions`,true)
+  +kcard('Transactions',String(D.n),'receipt',`${D.n===1?'transaction':'transactions'} in selected period`)
   +kcard('Peak month',D.peak&&D.total?D.peak.f:'—','trend',D.peak&&D.total?`${inr(D.peak.v)} spent`:'No spend')
-  +kcard('Largest category',top&&top.v?esc(top.c):'—','target',top&&top.v?`${(top.v/D.total*100).toFixed(1)}% of spend`:'No spend')
-  // Budget utilisation is added here on Analytics, using the filter-aware total and allocation.
-  +kcard('Budget Utilisation',D.budget>0?`${(D.total/D.budget*100).toFixed(1)}%`:'N/A','gauge',D.budget>0?`${inr(D.total)} of ${inr(D.budget)} budget`:'No budget allocated');
-
-
-// ---- Insight engine: every card is computed from the filtered transactions + budget data ----
- {
+  +kcard('Largest category',top&&top.v?esc(top.c):'—','target',top&&top.v?`${(top.v/D.total*100).toFixed(1)}% of spend`:'No spend'); {
   const cards=[],pct=(a,b)=>b?a/b*100:0,dim=k=>new Date(+k.slice(0,4),+k.slice(5,7),0).getDate();
   const add=(prio,tone,icon,title,stat,body)=>cards.push({prio,tone,icon,title,stat,body});
   const money=inr,WDF=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
