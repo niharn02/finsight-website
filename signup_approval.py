@@ -112,31 +112,3 @@ def access_notifications():
         return jsonify(notifications=[dict(id=r[0],message=r[1],created_at=str(r[2]),read_at=str(r[3]) if r[3] else None) for r in rows])
     except Exception:
         return jsonify(error="Notifications could not be loaded"), 503
-
-# Permit requests from the static Cloudflare site and the dashboard previews.
-_ALLOWED_ORIGINS = {
-    "https://finsight-website.pages.dev",
-    "https://finsight-dashboard-xtk6.onrender.com",
-    "https://finsight-dashboard-pr-3.onrender.com",
-}
-
-# Local development origins are trusted only when FINSIGHT_ALLOW_LOCAL_ORIGINS=1
-# (never set this on Render). It is read on every request.
-_LOCAL_ORIGINS = {"http://localhost:5500", "http://127.0.0.1:5500"}
-
-
-def _origin_allowed(origin):
-    if origin in _ALLOWED_ORIGINS:
-        return True
-    return os.getenv("FINSIGHT_ALLOW_LOCAL_ORIGINS", "").strip() == "1" and origin in _LOCAL_ORIGINS
-
-
-@approval_bp.after_request
-def _approval_cors(response):
-    origin = request.headers.get("Origin", "")
-    if _origin_allowed(origin):
-        response.headers["Access-Control-Allow-Origin"] = origin
-        response.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
-        response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
-        response.headers["Vary"] = "Origin"
-    return response
