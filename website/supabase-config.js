@@ -81,7 +81,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     "/sign_in.html?handoff=1&return=" +
     encodeURIComponent(finsightReturnOrigin());
 
-  // Google OAuth.
+  // Google OAuth; prompt Google to show the account chooser each time.
   document.querySelectorAll("[data-google-auth]").forEach(button =>
     button.addEventListener("click", async () => {
       button.disabled = true;
@@ -90,7 +90,10 @@ document.addEventListener("DOMContentLoaded", async () => {
       const { error } = await client.auth.signInWithOAuth({
         provider: "google",
         options: {
-          redirectTo: callbackUrl()
+          redirectTo: callbackUrl(),
+          queryParams: {
+            prompt: "select_account"
+          }
         }
       });
 
