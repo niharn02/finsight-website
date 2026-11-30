@@ -1983,7 +1983,7 @@ function renderDash(roll=false){
    // Neutral grey for no change, green for reduced spending, and red for increased spending.
    const color=difference>0?'text-emerald-600':difference<0?'text-red-600':'text-muted-foreground',symbol=difference>0?'↓':difference<0?'↑':'',status=difference>0?(percent==null?'Spending decreased':`${percent.toFixed(1)}% less spending`):difference<0?(percent==null?'Spending increased':`${percent.toFixed(1)}% more spending`):'No change in spending',value=difference===0?inr(0):`${symbol} ${inr(Math.abs(difference))}`;
    return kcard('Spending Comparison',`<span class="${color}">${value}</span>`,'target','',false,`<span class="${color}">${status}</span><span class="text-muted-foreground">vs ${pn}</span>`);
-  })()()
+  })()
    +kcard('Avg. Daily Spending',inr(av),'calendar','',false,pav!=null?`${delta(pct1(av-pav,pav))}<span class="text-muted-foreground">vs ${pn}</span>`:'<span class="text-muted-foreground">No earlier month</span>')}
  /* trend */
  $('#dt-spent').textContent=inr(M.cum.length?M.cum[M.cum.length-1]:0);
