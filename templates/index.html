@@ -1971,7 +1971,7 @@ function renderDash(roll=false){
   const dl=(p)=>p==null?'<span class="text-muted-foreground">No earlier month</span>':`${delta(p)}<span class="${''}">vs ${pn}</span>`;
   g.innerHTML=kcard('Total Expenses',inr(M.total),'wallet','',true,M.prev!=null?`${deltaL(pct1(M.total-M.prev,M.prev))}<span class="text-sidebar-foreground">vs ${pn}</span>`:'<span class="text-sidebar-foreground">No earlier month</span>')
    +kcard(rem>=0?'Budget Left':'Over Budget',inr(Math.abs(rem)),'piggy',rem>=0?`${ut.toFixed(0)}% of ${inr(M.lim)} used`:`${ut.toFixed(0)}% of ${inr(M.lim)} used`)
-   +kcard(M.last>=M.dim?'Saved This Month':'Safe to Spend / Day',inr(M.last>=M.dim?Math.max(0,rem):Math.max(0,rem)/Math.max(1,M.dim-M.last)),'target',M.last>=M.dim?'Month complete':`${M.dim-M.last} days left`)
+   +(()=>{const prevDate=new Date(selectedYear(),M.m-1,1),prevMonth=prevDate.getMonth(),prevYear=prevDate.getFullYear(),prevDim=new Date(prevYear,prevMonth+1,0).getDate(),compareDays=Math.min(M.last,prevDim),prevRows=ALLTX().filter(t=>t.date.getFullYear()===prevYear&&t.date.getMonth()===prevMonth&&(M.last>=M.dim||t.date.getDate()<=compareDays)),prevComparable=prevRows.reduce((s,t)=>s+t.amt,0),difference=prevComparable-M.total,label=difference>=0?'Saved This Month':'Spending Increased',note=prevRows.length?(M.last>=M.dim?'Compared with previous month':'Compared with same days last month'):'No earlier month data';return kcard(label,inr(Math.abs(difference)),'target',note)})()
    +kcard('Avg. Daily Spending',inr(av),'calendar','',false,pav!=null?`${delta(pct1(av-pav,pav))}<span class="text-muted-foreground">vs ${pn}</span>`:'<span class="text-muted-foreground">No earlier month</span>')}
  /* trend */
  $('#dt-spent').textContent=inr(M.cum.length?M.cum[M.cum.length-1]:0);
