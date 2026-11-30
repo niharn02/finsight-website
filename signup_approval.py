@@ -94,7 +94,7 @@ def admin_requests():
 def admin_action(user_id, action):
     actor, error = _verified_user()
     if error: return error
-    if actor["id"] not in _admins(): return jsonify(error="Forbidden"), 403
+    if not _admin_check(actor["id"]): return jsonify(error="Forbidden: verified account is not in the configured administrator allowlist"), 403
     if action not in {"approve","reject","revoke"}: return jsonify(error="Invalid action"), 400
     # Validate the route UUID before using it in database operations.
     try:
