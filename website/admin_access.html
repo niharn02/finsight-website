@@ -135,6 +135,11 @@
 
   function setMsg(text) { msgEl.textContent = text; }
 
+  // Bound auth/API waits so a Supabase lock or stalled network cannot leave the page spinning forever.
+  function withTimeout(promise, ms, label) {
+    return Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error(label)), ms))]);
+  }
+
   // ---- DOM helpers: every value from the API is inserted as text, never as HTML ----
   function el(tag, className, text) {
     const node = document.createElement(tag);
@@ -195,10 +200,10 @@
       // Prefer Supabase's persisted session, but first restore tokens from a
       // successful handoff if this browser hasn't persisted them yet.
       await restoreHandoffSession();
-      const result = await client.auth.getSession();
+      const result = await withTimeout(client.auth.getSession(), 10000, 'Supabase session initialization timed out. Please reload or sign in again.');
       session = result.data && result.data.session;
       if (session && session.expires_at && session.expires_at * 1000 < Date.now() + 60000) {
-        const refreshed = await client.auth.refreshSession();
+        const refreshed = await withTimeout(client.auth.refreshSession(), 10000, 'Session refresh timed out. Please sign in again.');
         session = (refreshed.data && refreshed.data.session) || null;
       }
     } catch (e) {
@@ -214,23 +219,23 @@
 
     // Avoid rotating refresh tokens on every request: concurrent refreshSession calls
     // can invalidate the browser's newest refresh token and break reload persistence.
-    let sessionResult = await client.auth.getSession();
+    let sessionResult = await withTimeout(client.auth.getSession(), 10000, 'Supabase session initialization timed out. Please reload or sign in again.');
     let session = sessionResult.data && sessionResult.data.session;
     if (!session) throw new Error('Your login session is invalid or expired. Please sign in again.');
 
     // Refresh only when the access token is close to expiry, not on every API call.
     if (session.expires_at && session.expires_at * 1000 < Date.now() + 60000) {
-      const refreshed = await client.auth.refreshSession();
+      const refreshed = await withTimeout(client.auth.refreshSession(), 10000, 'Session refresh timed out. Please sign in again.');
       session = refreshed.data && refreshed.data.session;
       if (!session) throw new Error('Your login session expired. Please sign in again.');
     }
 
-    const requestOnce = (s) => fetch(API_BASE + path, Object.assign({}, options, {
+    const requestOnce = (s) => withTimeout(fetch(API_BASE + path, Object.assign({}, options, {
       headers: Object.assign({
         'Authorization': 'Bearer ' + s.access_token,
         'Content-Type': 'application/json'
       }, options.headers || {})
-    }));
+    })), 15000, 'The server request timed out. Please try again.');
 
     let response;
     try {
