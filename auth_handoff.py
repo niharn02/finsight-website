@@ -181,8 +181,17 @@ def start_handoff():
         code = secrets.token_urlsafe(32)
         code_hash = hashlib.sha256(code.encode()).hexdigest()
 
+        # Store the complete token pair so the browser can persist and refresh the
+        # Supabase session instead of relying on an access token that expires.
+        refresh_token = payload.get("refresh_token")
+        if not isinstance(refresh_token, str) or not refresh_token.strip():
+            return _cors(jsonify(error="A valid refresh token is required"), origin), 400
+
         encrypted_token = _fernet().encrypt(
-            access_token.encode()
+            __import__("json").dumps({
+                "access_token": access_token,
+                "refresh_token": refresh_token,
+            }).encode()
         ).decode()
 
         expiry = datetime.now(timezone.utc) + timedelta(seconds=90)
@@ -309,8 +318,12 @@ def exchange_handoff():
             )
 
     try:
-        token = _fernet().decrypt(row[0].encode()).decode()
-
+        decrypted = _fernet().decrypt(row[0].encode()).decode()
+        # Older handoffs stored only the access token; retain compatibility.
+        try:
+            token_pair = __import__("json").loads(decrypted)
+        except (ValueError, TypeError):
+            token_pair = {"access_token": decrypted, "refresh_token": ""}
     except InvalidToken:
         return (
             _cors(
@@ -320,7 +333,10 @@ def exchange_handoff():
             500,
         )
 
-    return _cors(jsonify(access_token=token), origin)
+    return _cors(jsonify(
+        access_token=token_pair.get("access_token"),
+        refresh_token=token_pair.get("refresh_token", "")
+    ), origin)
 
 
 @handoff_bp.route("/auth/handoff/consume", methods=["GET"])
@@ -362,10 +378,10 @@ def consume_page():
             throw new Error(d.error||'Sign-in failed');
         }
 
-        sessionStorage.setItem(
-            'finsight_access_token',
-            d.access_token
-        );
+        sessionStorage.setItem('finsight_access_token', d.access_token);
+        if (d.refresh_token) {
+            sessionStorage.setItem('finsight_refresh_token', d.refresh_token);
+        }
 
         location.replace(destination);
     }catch(e){
