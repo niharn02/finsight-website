@@ -97,7 +97,8 @@ def admin_action(user_id, action):
                 if not row: return jsonify(error="Request not found"),404
                 conn.execute("UPDATE public.finsight_access_requests SET status=%s,updated_at=now() WHERE user_id=%s",(new_status,target_id))
                 conn.execute("INSERT INTO public.finsight_access_audit(actor_user_id,target_user_id,action,old_status,new_status) VALUES (%s,%s,%s,%s,%s)",(actor["id"],target_id,action,row[0],new_status))
-                conn.execute("INSERT INTO public.finsight_access_notifications(user_id,message) VALUES (%s,%s)",(target_id,(action == "reject" ? "Your access request has been rejected by the admin." : "Your FinSight access status is now "+new_status+"."))
+                notification_message = "Your access request has been rejected by the admin." if action == "reject" else "Your FinSight access status is now " + new_status + "."
+                conn.execute("INSERT INTO public.finsight_access_notifications(user_id,message) VALUES (%s,%s)",(target_id,notification_message))
         return jsonify(status=new_status)
     except Exception:
         return jsonify(error="The access status could not be updated"), 503
