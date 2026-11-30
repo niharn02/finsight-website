@@ -271,7 +271,7 @@
     setMsg('Updating access…');
     try {
       await call('/api/admin/access-requests/' + encodeURIComponent(uid) + '/' + encodeURIComponent(action), { method: 'POST' });
-      setMsg('Access ' + PAST[action] + ' for ' + label + '.');
+      setMsg(action === 'reject' ? 'Request rejected by admin for ' + label + '. The request has been removed from the list.' : 'Access ' + PAST[action] + ' for ' + label + '.');
       await loadRequests();
     } catch (err) {
       setMsg(err.message || 'Failed to update access.');
