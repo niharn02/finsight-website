@@ -57,6 +57,7 @@ async function finsightHandoff(session) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       access_token: session.access_token,
+      refresh_token: session.refresh_token,
       return_origin: targetOrigin,
       return_page: finsightReturnPage()
     })
