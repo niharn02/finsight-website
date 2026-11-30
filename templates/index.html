@@ -2100,7 +2100,6 @@ async function loadDatabaseData(){
  // Load user data first so static demo content cannot be mistaken for the selected period.
  try{
   await loadDatabaseData();
-  await loadBudgetAllocations();
   renderAll();
  }catch(error){
   console.error('FinSight initial data load failed.',error);
@@ -2114,7 +2113,7 @@ async function loadDatabaseData(){
   document.querySelectorAll('.fs-load-error').forEach(node=>node.textContent=message);
   document.querySelectorAll('.fs-data-retry').forEach(button=>button.addEventListener('click',async()=>{
    button.disabled=true;button.textContent='Loading…';
-   try{await loadDatabaseData();await loadBudgetAllocations();renderAll()}
+   try{await loadDatabaseData();renderAll()}
    catch(retryError){document.querySelectorAll('.fs-load-error').forEach(node=>node.textContent=retryError?.message||'Unable to load your financial data.');}
    finally{button.disabled=false;button.textContent='Retry loading data'}
   }));
