@@ -175,8 +175,16 @@ document.addEventListener("DOMContentLoaded", async () => {
       const btn = signup.querySelector('[type="submit"]');
       btn.disabled = true;
 
+      const fullName = document.getElementById("full-name").value.trim();
       const password = document.getElementById("password").value;
       const confirm = document.getElementById("confirm-password").value;
+
+      // Validate the display name before sending registration data to Supabase.
+      if (!fullName) {
+        message("Please enter your full name.", true);
+        btn.disabled = false;
+        return;
+      }
 
       if (password !== confirm) {
         message("Passwords do not match.", true);
@@ -190,6 +198,8 @@ document.addEventListener("DOMContentLoaded", async () => {
         email: document.getElementById("email").value.trim(),
         password,
         options: {
+          // Store the explicitly entered display name in Supabase Auth metadata.
+          data: { full_name: fullName },
           emailRedirectTo: callbackUrl()
         }
       });
