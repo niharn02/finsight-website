@@ -24,9 +24,21 @@ window.supabaseClient = supabase.createClient(
   SUPABASE_PUBLISHABLE_KEY
 );
 
-// Accept only allowlisted local dashboard destinations.
+// Allow only known page destinations for post-login navigation.
+const ALLOWED_RETURN_PAGES = new Set([
+  "dashboard", "dashboard.html", "transactions.html", "analytics.html",
+  "budget.html", "admin_access.html"
+]);
+
+function finsightReturnPage() {
+  const params = new URLSearchParams(location.search);
+  const candidate = params.get("return") || params.get("return_page") || "";
+  return ALLOWED_RETURN_PAGES.has(candidate) ? candidate : "dashboard";
+}
+
+// Accept only allowlisted dashboard origins. Page names are not origins.
 function finsightReturnOrigin() {
-  const candidate = new URLSearchParams(location.search).get("return");
+  const candidate = new URLSearchParams(location.search).get("return_origin");
   return ALLOWED_DASHBOARD_ORIGINS.has(candidate)
     ? candidate
     : DEFAULT_DASHBOARD_ORIGIN;
@@ -45,7 +57,8 @@ async function finsightHandoff(session) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       access_token: session.access_token,
-      return_origin: targetOrigin
+      return_origin: targetOrigin,
+      return_page: finsightReturnPage()
     })
   });
 
@@ -77,8 +90,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   // OAuth callback URL for the locally hosted frontend.
   const callbackUrl = () =>
     location.origin +
-    "/sign_in.html?handoff=1&return=" +
-    encodeURIComponent(finsightReturnOrigin());
+    "/sign_in.html?handoff=1&return_origin=" +
+    encodeURIComponent(finsightReturnOrigin()) +
+    "&return_page=" + encodeURIComponent(finsightReturnPage());
 
   // Google OAuth; prompt Google to show the account chooser each time.
   document.querySelectorAll("[data-google-auth]").forEach(button =>
