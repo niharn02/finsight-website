@@ -1,6 +1,5 @@
 // Shared Supabase client setup for the Render-hosted FinSight website.
-// Production uses the existing production Supabase project. PR previews/local testing
-// use the isolated test project so preview signups never affect production accounts.
+// Production uses the production Supabase project; local testing uses the isolated test project.
 const PRODUCTION_HOST = "finsight-dashboard-xtk6.onrender.com";
 const PRODUCTION_SUPABASE_URL = "https://iglfciogemwqpfhqhwkl.supabase.co";
 const PRODUCTION_PUBLISHABLE_KEY = "sb_publishable_Bhz5fQTPgDVLG2MToojskg_s2gZkug3";
