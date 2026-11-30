@@ -2097,25 +2097,27 @@ async function loadDatabaseData(){
  }
 }
 (async()=>{
- // Do not silently render empty financial pages when the initial API load fails.
+ // Load user data first so static demo content cannot be mistaken for the selected period.
  try{
   await loadDatabaseData();
+  await loadBudgetAllocations();
   renderAll();
  }catch(error){
   console.error('FinSight initial data load failed.',error);
   const message=error?.message||'Unable to load your financial data. Please try again.';
-  ['#bu-hero','#bu-kpis','#bu-grid'].forEach(selector=>{
-   const node=$(selector);if(!node)return;
-   node.innerHTML='';
-   if(selector==='#bu-hero')node.innerHTML='<div class="fs-card p-5"><p class="font-medium">Budgets could not be loaded</p><p class="text-sm text-muted-foreground" id="bu-load-error"></p><button type="button" class="fs-btn fs-btn-p mt-3" id="bu-retry">Retry loading budgets</button></div>';
-  });
-  const errorNode=$('#bu-load-error');if(errorNode)errorNode.textContent=message;
-  $('#bu-retry')?.addEventListener('click',async()=>{
-   const button=$('#bu-retry');if(button){button.disabled=true;button.textContent='Loading…'}
-   try{await loadDatabaseData();renderAll();}
-   catch(retryError){const target=$('#bu-load-error');if(target)target.textContent=retryError?.message||'Unable to load budgets. Please try again.';}
-   finally{const retry=$('#bu-retry');if(retry){retry.disabled=false;retry.textContent='Retry loading budgets'}}
-  });
+  // Clear stale demo rows/categories and render the selected global period, not old static October content.
+  TX.length=0;AT.length=0;AT_TX.length=0;
+  Object.keys(CATS).forEach(k=>delete CATS[k]);Object.keys(CATEGORY_IDS).forEach(k=>delete CATEGORY_IDS[k]);
+  try{setPeriodVars();relabel();renderAll()}catch(renderError){console.error('Failed to render safe loading state.',renderError)}
+  const alertHTML='<div class="fs-card p-5"><p class="font-medium">Financial data could not be loaded</p><p class="text-sm text-muted-foreground fs-load-error"></p><button type="button" class="fs-btn fs-btn-p mt-3 fs-data-retry">Retry loading data</button></div>';
+  ['#bu-hero','#tx-stats'].forEach(selector=>{const node=$(selector);if(node)node.innerHTML=alertHTML});
+  document.querySelectorAll('.fs-load-error').forEach(node=>node.textContent=message);
+  document.querySelectorAll('.fs-data-retry').forEach(button=>button.addEventListener('click',async()=>{
+   button.disabled=true;button.textContent='Loading…';
+   try{await loadDatabaseData();await loadBudgetAllocations();renderAll()}
+   catch(retryError){document.querySelectorAll('.fs-load-error').forEach(node=>node.textContent=retryError?.message||'Unable to load your financial data.');}
+   finally{button.disabled=false;button.textContent='Retry loading data'}
+  }));
  }
 })();
 
