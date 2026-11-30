@@ -1930,7 +1930,7 @@ function dashModel(){
  const cats=names.map(n=>({c:n,v:sumRows(rows.filter(t=>t.cat===n)),n:rows.filter(t=>t.cat===n).length,lim:(CATS[n]&&CATS[n].limit)||0})).filter(x=>x.v>0).sort((a,b)=>b.v-a.v);
  const cmp=[];for(let offset=3;offset>=0;offset--){const d=new Date(selectedYear(),m-offset,1),cm=d.getMonth(),cy=d.getFullYear();cmp.push({s:MS[cm],f:`${MS[cm]} ${cy}`,v:sumRows(ALLTX().filter(t=>t.date.getFullYear()===cy&&t.date.getMonth()===cm))})}
  return{m,rows,dim,last,total,lim,prev,pn,cum,cats,cmp,catItems:cats.map(x=>({v:x.v,c:anCol(x.c),l:x.c,k:x.c}))}}
-function dTrend(w,h){const M=dd.M,FX=Object.keys(CATS).filter(c=>/^(housing|rent|utilities)$/i.test(c)).reduce((a,c)=>a+(CATS[c].limit||0),0),pace=d=>FX+(M.lim-FX)*d/M.dim,L=44,Rr=12,T=10,B=30,pw=w-L-Rr,ph=h-T-B,dim=M.dim,ax=axis(Math.max(M.lim,M.cum[M.cum.length-1]||0)),X=d=>L+pw*(d-1)/Math.max(1,dim-1),Y=v=>T+ph-v/ax.top*ph;
+function dTrend(w,h){const M=dd.M,pace=d=>M.lim*d/M.dim,L=44,Rr=12,T=10,B=30,pw=w-L-Rr,ph=h-T-B,dim=M.dim,ax=axis(Math.max(M.lim,M.cum[M.cum.length-1]||0)),X=d=>L+pw*(d-1)/Math.max(1,dim-1),Y=v=>T+ph-v/ax.top*ph;
  const pts=M.cum.map((v,i)=>[X(i+1),Y(v)]);let g=gridY(L,pw,T,ph,ax);
  for(let d=1;d<=dim;d+=5)g+=`<text x="${X(d)}" y="${T+ph+10}" text-anchor="middle" dominant-baseline="hanging" font-size="12" fill="var(--muted-foreground)">${d}</text>`;
  g+=`<path d="M${X(1)},${Y(pace(1))}L${X(dim)},${Y(M.lim)}" fill="none" stroke="#C3C8D6" stroke-width="1.5" stroke-dasharray="4 4"/>`;
