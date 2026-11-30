@@ -74,7 +74,7 @@ def admin_requests():
     if user["id"] not in _admins(): return jsonify(error="Forbidden"), 403
     try:
         with _db() as conn:
-            rows = conn.execute("SELECT user_id,email,status,created_at,updated_at FROM public.finsight_access_requests WHERE status <> 'rejected' ORDER BY created_at DESC").fetchall()
+            rows = conn.execute("SELECT user_id,email,status,created_at,updated_at FROM public.finsight_access_requests ORDER BY created_at DESC").fetchall()
         return jsonify(requests=[dict(user_id=str(r[0]),email=r[1],status=r[2],created_at=str(r[3]),updated_at=str(r[4])) for r in rows])
     except Exception:
         return jsonify(error="Access requests could not be loaded"), 503
