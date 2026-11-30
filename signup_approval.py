@@ -73,7 +73,7 @@ def admin_requests():
     if user["id"] not in _admins(): return jsonify(error="Forbidden"), 403
     try:
         with _db() as conn:
-            rows = conn.execute("SELECT user_id,email,status,created_at,updated_at FROM public.finsight_access_requests ORDER BY created_at DESC").fetchall()
+            rows = conn.execute("SELECT user_id,email,status,created_at,updated_at FROM public.finsight_access_requests WHERE status <> 'rejected' ORDER BY created_at DESC").fetchall()
         return jsonify(requests=[dict(user_id=str(r[0]),email=r[1],status=r[2],created_at=str(r[3]),updated_at=str(r[4])) for r in rows])
     except Exception:
         return jsonify(error="Access requests could not be loaded"), 503
@@ -97,7 +97,7 @@ def admin_action(user_id, action):
                 if not row: return jsonify(error="Request not found"),404
                 conn.execute("UPDATE public.finsight_access_requests SET status=%s,updated_at=now() WHERE user_id=%s",(new_status,target_id))
                 conn.execute("INSERT INTO public.finsight_access_audit(actor_user_id,target_user_id,action,old_status,new_status) VALUES (%s,%s,%s,%s,%s)",(actor["id"],target_id,action,row[0],new_status))
-                conn.execute("INSERT INTO public.finsight_access_notifications(user_id,message) VALUES (%s,%s)",(target_id,"Your FinSight access status is now "+new_status+"."))
+                conn.execute("INSERT INTO public.finsight_access_notifications(user_id,message) VALUES (%s,%s)",(target_id,(action == "reject" ? "Your access request has been rejected by the admin." : "Your FinSight access status is now "+new_status+"."))
         return jsonify(status=new_status)
     except Exception:
         return jsonify(error="The access status could not be updated"), 503
