@@ -3,7 +3,7 @@ import os
 import psycopg
 import requests
 from uuid import UUID
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, request, jsonify, current_app
 from auth import get_supabase_user, admin_ids, SupabaseAuthConfigurationError
 
 approval_bp = Blueprint("signup_approval", __name__)
@@ -16,6 +16,17 @@ def _db():
 
 def _admins():
     return admin_ids()
+
+# Log only short UUID fragments for authorization diagnostics; never log bearer tokens.
+def _admin_check(user_id):
+    configured = _admins()
+    allowed = user_id in configured
+    if not allowed:
+        current_app.logger.warning(
+            "Admin allowlist mismatch: verified_user=%s configured_admins=%s",
+            user_id[-8:], [admin_id[-8:] for admin_id in sorted(configured)]
+        )
+    return allowed
 
 def _verified_user():
     scheme, sep, token = request.headers.get("Authorization", "").partition(" ")
@@ -71,7 +82,7 @@ def access_request():
 def admin_requests():
     user, error = _verified_user()
     if error: return error
-    if user["id"] not in _admins(): return jsonify(error="Forbidden"), 403
+    if not _admin_check(user["id"]): return jsonify(error="Forbidden: verified account is not in the configured administrator allowlist"), 403
     try:
         with _db() as conn:
             rows = conn.execute("SELECT user_id,email,status,created_at,updated_at FROM public.finsight_access_requests ORDER BY created_at DESC").fetchall()
