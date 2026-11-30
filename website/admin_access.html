@@ -209,21 +209,20 @@
 
   async function call(path, options) {
     options = options || {};
-    // Restore handoff tokens and proactively refresh the persisted Supabase session.
-    // This avoids relying on an access token that may be stale after page reloads.
+    // Restore a one-time handoff only when tokens are still waiting in sessionStorage.
     await restoreHandoffSession();
+
+    // Avoid rotating refresh tokens on every request: concurrent refreshSession calls
+    // can invalidate the browser's newest refresh token and break reload persistence.
     let sessionResult = await client.auth.getSession();
     let session = sessionResult.data && sessionResult.data.session;
     if (!session) throw new Error('Your login session is invalid or expired. Please sign in again.');
 
-    try {
+    // Refresh only when the access token is close to expiry, not on every API call.
+    if (session.expires_at && session.expires_at * 1000 < Date.now() + 60000) {
       const refreshed = await client.auth.refreshSession();
-      if (!refreshed.error && refreshed.data && refreshed.data.session) {
-        session = refreshed.data.session;
-      }
-    } catch (refreshError) {
-      // Keep the existing session and allow the server to verify it; refresh errors
-      // alone should not lock out a still-valid administrator.
+      session = refreshed.data && refreshed.data.session;
+      if (!session) throw new Error('Your login session expired. Please sign in again.');
     }
 
     const requestOnce = (s) => fetch(API_BASE + path, Object.assign({}, options, {
@@ -236,9 +235,9 @@
     let response;
     try {
       response = await requestOnce(session);
-      // Recover once from an auth-related response using a fresh session.
-      // A repeated 403 is still a genuine authorization failure; never bypass it.
-      if (response.status === 401 || response.status === 403) {
+      // A 401 indicates token/session authentication, so refresh once and retry.
+      // Do NOT retry 403: it represents authorization/approval, not token expiry.
+      if (response.status === 401) {
         const refreshed = await client.auth.refreshSession();
         const retry = refreshed.data && refreshed.data.session;
         if (retry) response = await requestOnce(retry);
@@ -250,7 +249,7 @@
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
       if (response.status === 403) {
-        throw new Error(data.error || data.message || 'Administrator authorization was denied. The signed-in account may not be configured as an administrator.');
+        throw new Error(data.error || data.message || 'Administrator authorization was denied. Verify the configured administrator account.');
       }
       throw new Error(data.error || data.message || 'Request failed (' + response.status + ')');
     }
