@@ -1980,7 +1980,7 @@ function renderDash(roll=false){
    let foot;
    if(M.lim>0){const diff=proj-M.lim,over=diff>0;foot=`<span class="font-medium ${over?'text-destructive':'text-success'}">${over?inr(diff)+' over':inr(-diff)+' under'} budget</span>`}
    else foot='<span class="text-muted-foreground">No budget set</span>';
-   foot+=done?'<span class="text-muted-foreground">· final</span>':`<span class="text-muted-foreground">at ${inr(perDay)}/day</span>`;
+   if(!done)foot+=`<span class="text-muted-foreground">at ${inr(perDay)}/day</span>`;
    return kcard('Projected Month-End Spend',inr(proj),'trend','',false,foot);
   })()
    +kcard('Avg. Daily Spending',inr(av),'calendar','',false,pav!=null?`${delta(pct1(av-pav,pav))}<span class="text-muted-foreground">vs ${pn}</span>`:'<span class="text-muted-foreground">No earlier month</span>')}
