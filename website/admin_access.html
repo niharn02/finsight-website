@@ -209,14 +209,22 @@
 
   async function call(path, options) {
     options = options || {};
-    // Read the persisted session and refresh before expiry when possible.
+    // Restore handoff tokens and proactively refresh the persisted Supabase session.
+    // This avoids relying on an access token that may be stale after page reloads.
+    await restoreHandoffSession();
     let sessionResult = await client.auth.getSession();
     let session = sessionResult.data && sessionResult.data.session;
-    if (session && session.expires_at && session.expires_at * 1000 < Date.now() + 60000) {
-      const refreshed = await client.auth.refreshSession();
-      session = (refreshed.data && refreshed.data.session) || null;
-    }
     if (!session) throw new Error('Your login session is invalid or expired. Please sign in again.');
+
+    try {
+      const refreshed = await client.auth.refreshSession();
+      if (!refreshed.error && refreshed.data && refreshed.data.session) {
+        session = refreshed.data.session;
+      }
+    } catch (refreshError) {
+      // Keep the existing session and allow the server to verify it; refresh errors
+      // alone should not lock out a still-valid administrator.
+    }
 
     const requestOnce = (s) => fetch(API_BASE + path, Object.assign({}, options, {
       headers: Object.assign({
@@ -228,7 +236,9 @@
     let response;
     try {
       response = await requestOnce(session);
-      if (response.status === 401) {
+      // Recover once from an auth-related response using a fresh session.
+      // A repeated 403 is still a genuine authorization failure; never bypass it.
+      if (response.status === 401 || response.status === 403) {
         const refreshed = await client.auth.refreshSession();
         const retry = refreshed.data && refreshed.data.session;
         if (retry) response = await requestOnce(retry);
@@ -238,7 +248,12 @@
     }
 
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || data.message || 'Request failed (' + response.status + ')');
+    if (!response.ok) {
+      if (response.status === 403) {
+        throw new Error(data.error || data.message || 'Administrator authorization was denied. The signed-in account may not be configured as an administrator.');
+      }
+      throw new Error(data.error || data.message || 'Request failed (' + response.status + ')');
+    }
     return data;
   }
 
@@ -264,7 +279,7 @@
 
     const actionsCell = el('td', 'py-space-md px-space-lg text-right');
     const group = el('div', 'inline-flex items-center justify-end gap-space-xs');
-    ['approve', 'reject', 'revoke'].forEach((action) => {
+    // Rejected accounts are terminal records: display them, but don't offer further actions.\n    if (status !== 'rejected') ['approve', 'reject', 'revoke'].forEach((action) => {
       const btn = el('button', BTN_CLASS[action], action.charAt(0).toUpperCase() + action.slice(1));
       btn.type = 'button';
       btn.disabled = PAST[action] === status;
@@ -303,7 +318,7 @@
     setMsg('Updating access…');
     try {
       await call('/api/admin/access-requests/' + encodeURIComponent(uid) + '/' + encodeURIComponent(action), { method: 'POST' });
-      setMsg(action === 'reject' ? 'Request rejected by admin for ' + label + '. The request has been removed from the list.' : 'Access ' + PAST[action] + ' for ' + label + '.');
+      setMsg(action === 'reject' ? 'Request rejected by admin for ' + label + '. The decision is recorded.' : 'Access ' + PAST[action] + ' for ' + label + '.');
       await loadRequests();
     } catch (err) {
       setMsg(err.message || 'Failed to update access.');
