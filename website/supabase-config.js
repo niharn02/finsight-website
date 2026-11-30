@@ -176,10 +176,11 @@ document.addEventListener("DOMContentLoaded", async () => {
       btn.disabled = true;
 
       const fullName = document.getElementById("full-name").value.trim();
+      const email = document.getElementById("email").value.trim();
       const password = document.getElementById("password").value;
       const confirm = document.getElementById("confirm-password").value;
 
-      // Validate the display name before sending registration data to Supabase.
+      // Validate required fields before calling Supabase Auth.
       if (!fullName) {
         message("Please enter your full name.", true);
         btn.disabled = false;
@@ -195,10 +196,10 @@ document.addEventListener("DOMContentLoaded", async () => {
       message("Creating your account...");
 
       const { data, error } = await client.auth.signUp({
-        email: document.getElementById("email").value.trim(),
+        email,
         password,
         options: {
-          // Store the explicitly entered display name in Supabase Auth metadata.
+          // Store the display name as signup metadata.
           data: { full_name: fullName },
           emailRedirectTo: callbackUrl()
         }
@@ -210,24 +211,41 @@ document.addEventListener("DOMContentLoaded", async () => {
         return;
       }
 
-      // Email verification required.
-      if (!data.session) {
-        message("Account created. Check your email to confirm, then sign in.");
+      // Supabase returns an empty identities array for an email that already
+      // exists in some signup configurations; do not treat this as success.
+      if (data?.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+        message("An account with this email already exists. Please sign in instead.", true);
         btn.disabled = false;
         return;
       }
 
-      // Immediate handoff if signup returns a session.
+      // Email confirmation is required when Supabase does not return a session.
+      if (!data.session) {
+        message("Account created. Check your email to confirm, then sign in.", false);
+        btn.disabled = false;
+        return;
+      }
+
+      // Complete the approved-account handoff if signup returns a session.
       try {
         await finsightHandoff(data.session);
       } catch (e) {
-        message(e.message, true);
+        message(
+          e.accessStatus === "rejected"
+            ? "Your access request was rejected. Please contact the administrator."
+            : e.accessStatus === "revoked"
+            ? "Your FinSight access has been revoked. Please contact the administrator."
+            : e.accessStatus === "pending"
+            ? "Your account is awaiting administrator approval."
+            : e.message,
+          true
+        );
         btn.disabled = false;
       }
     });
   }
 
-  // Password reset.
+// Password reset.
   const reset = document.getElementById("forgot-password");
 
   if (reset) {
