@@ -44,8 +44,12 @@ def admin_ids() -> set[str]:
 
 # Signup approval is checked on every protected API request.
 def _approval_status(user_id: str) -> str:
-    if user_id in admin_ids():
-        return "approved"
+    """Return the persisted approval state, allowing admins only when no state exists.
+
+    A configured administrator can still use admin-only endpoints, which have
+    their own admin-ID checks. However, a persisted rejected/revoked state must
+    also block that identity from protected financial APIs.
+    """
     database_url = os.getenv("DATABASE_URL", "").strip()
     if not database_url:
         raise RuntimeError("DATABASE_URL is not configured")
@@ -54,7 +58,10 @@ def _approval_status(user_id: str) -> str:
             "SELECT status FROM public.finsight_access_requests WHERE user_id=%s",
             (user_id,),
         ).fetchone()
-    return row[0] if row else "pending"
+    # Admins with no access-request record remain approved; persisted status wins.
+    if row:
+        return row[0]
+    return "approved" if user_id in admin_ids() else "pending"
 
 
 class SupabaseAuthConfigurationError(RuntimeError):
