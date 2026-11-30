@@ -112,12 +112,11 @@
   const signoutLabel = document.getElementById('signout-label');
   const client = window.supabaseClient;
 
-  // The pages are served by Cloudflare, which does not proxy /api, so the API host is explicit.
-  // A page served from localhost talks to the local Flask backend on port 5000.
+  // Production pages and APIs share the Render origin; local static previews use Flask port 5000.
   const IS_LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);
   const API_BASE = IS_LOCAL
     ? location.protocol + '//' + location.hostname + ':5000'
-    : 'https://finsight-dashboard-xtk6.onrender.com';
+    : location.origin;
 
   const PAST = { approve: 'approved', reject: 'rejected', revoke: 'revoked' };
 
@@ -160,8 +159,11 @@
 
   function formatDate(value) {
     if (!value) return '—';
-    const d = new Date(String(value).replace(' ', 'T'));
-    return isNaN(d.getTime()) ? String(value) : d.toLocaleString();
+    // Normalize PostgreSQL timestamps to ISO 8601 for reliable Safari parsing.
+    const raw = String(value).trim();
+    const iso = raw.includes('T') ? raw : raw.replace(' ', 'T');
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? raw : d.toLocaleString();
   }
 
   // ---- Session and API access ----
