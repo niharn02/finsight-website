@@ -67,9 +67,7 @@
 <h2 class="font-headline-sm text-headline-sm text-on-surface dark:text-text-primary-dark">Access Requests</h2>
 <span class="font-label-sm text-label-sm text-text-muted-light dark:text-text-muted-dark" id="count"></span>
 </div>
-<span class="font-label-sm text-label-sm text-text-muted-light dark:text-text-muted-dark">
-          Manage user onboarding &amp; permissions
-        </span>
+<div class="flex items-center gap-space-sm"><span class="font-label-sm text-label-sm text-text-muted-light dark:text-text-muted-dark">Manage user onboarding &amp; permissions</span><button id="refresh-requests" type="button" class="inline-flex items-center gap-space-xs h-9 px-space-sm rounded-lg bg-surface-subtle-light dark:bg-surface-subtle-dark text-on-surface dark:text-text-primary-dark hover:bg-surface-container font-label-md text-label-md transition-colors"><span class="material-symbols-outlined text-[18px]">refresh</span><span>Refresh</span></button></div>
 </div>
 <div class="overflow-x-auto">
 <table class="w-full text-left border-collapse" id="requests-table">
@@ -110,6 +108,7 @@
   const rowsEl = document.getElementById('rows');
   const signoutBtn = document.getElementById('signout');
   const signoutLabel = document.getElementById('signout-label');
+  const refreshBtn = document.getElementById('refresh-requests');
   const client = window.supabaseClient;
 
   // Production pages and APIs share the Render origin; local static previews use Flask port 5000.
@@ -252,6 +251,9 @@
   }
 
   async function loadRequests() {
+    if (refreshBtn) refreshBtn.disabled = true;
+    setMsg('Refreshing access requests…');
+    try {
     const data = await call('/api/admin/access-requests');
     const items = Array.isArray(data.requests) ? data.requests : [];
     countEl.textContent = items.length ? '(' + items.length + ')' : '';
@@ -260,6 +262,10 @@
       return;
     }
     rowsEl.replaceChildren(...items.map(buildRow));
+    setMsg('Administrator access verified. Requests refreshed.');
+    } finally {
+      if (refreshBtn) refreshBtn.disabled = false;
+    }
   }
 
   async function runAction(uid, action, label, group) {
@@ -278,6 +284,11 @@
       await loadRequests().catch(() => {});
     }
   }
+
+  // Refresh the request table on demand without reloading the entire page.
+  if (refreshBtn) refreshBtn.addEventListener('click', async () => {
+    try { await loadRequests(); } catch (err) { setMsg(err.message || 'Unable to refresh requests.'); }
+  });
 
   // ---- Sign out ----
   signoutBtn.addEventListener('click', async () => {
