@@ -166,9 +166,35 @@
   }
 
   // ---- Session and API access ----
+  // Restore the complete Supabase session received through the one-time handoff.
+  // This gives the client a refresh token, so reloads and later actions don't
+  // depend on a short-lived access token alone.
+  async function restoreHandoffSession() {
+    try {
+      const accessToken = sessionStorage.getItem('finsight_access_token');
+      const refreshToken = sessionStorage.getItem('finsight_refresh_token');
+      if (accessToken && refreshToken) {
+        const { data, error } = await client.auth.setSession({
+          access_token: accessToken,
+          refresh_token: refreshToken
+        });
+        if (error) throw error;
+        sessionStorage.removeItem('finsight_access_token');
+        sessionStorage.removeItem('finsight_refresh_token');
+        return data.session || null;
+      }
+    } catch (e) {
+      console.warn('Handoff session restoration failed.');
+    }
+    return null;
+  }
+
   async function currentSession() {
     let session = null;
     try {
+      // Prefer Supabase's persisted session, but first restore tokens from a
+      // successful handoff if this browser hasn't persisted them yet.
+      await restoreHandoffSession();
       const result = await client.auth.getSession();
       session = result.data && result.data.session;
       if (session && session.expires_at && session.expires_at * 1000 < Date.now() + 60000) {
@@ -183,10 +209,10 @@
 
   async function call(path, options) {
     options = options || {};
-    // Refresh a close-to-expiry token before the call and retry once on 401.
-    let session = (await client.auth.getSession()).data;
-    session = session && session.session;
-    if (!session) {
+    // Read the persisted session and refresh before expiry when possible.
+    let sessionResult = await client.auth.getSession();
+    let session = sessionResult.data && sessionResult.data.session;
+    if (session && session.expires_at && session.expires_at * 1000 < Date.now() + 60000) {
       const refreshed = await client.auth.refreshSession();
       session = (refreshed.data && refreshed.data.session) || null;
     }
