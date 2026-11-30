@@ -283,13 +283,16 @@
 
     const actionsCell = el('td', 'py-space-md px-space-lg text-right');
     const group = el('div', 'inline-flex items-center justify-end gap-space-xs');
-    // Rejected accounts are terminal records: display them, but don't offer further actions.\n    if (status !== 'rejected') ['approve', 'reject', 'revoke'].forEach((action) => {
+    // Rejected accounts are terminal records: display them, but don't offer further actions.
+    if (status !== 'rejected') {
+      ['approve', 'reject', 'revoke'].forEach((action) => {
       const btn = el('button', BTN_CLASS[action], action.charAt(0).toUpperCase() + action.slice(1));
       btn.type = 'button';
       btn.disabled = PAST[action] === status;
       btn.addEventListener('click', () => runAction(uid, action, label, group));
       group.appendChild(btn);
-    });
+      });
+    }
     actionsCell.appendChild(group);
     tr.appendChild(actionsCell);
     return tr;
