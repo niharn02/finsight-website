@@ -1,6 +1,7 @@
 """Server-side signup approval and administrator endpoints for FinSight."""
 import os
 import psycopg
+import requests
 from uuid import UUID
 from flask import Blueprint, request, jsonify
 from auth import get_supabase_user, admin_ids, SupabaseAuthConfigurationError
@@ -99,7 +100,28 @@ def admin_action(user_id, action):
                 conn.execute("INSERT INTO public.finsight_access_audit(actor_user_id,target_user_id,action,old_status,new_status) VALUES (%s,%s,%s,%s,%s)",(actor["id"],target_id,action,row[0],new_status))
                 notification_message = "Your access request has been rejected by the admin." if action == "reject" else "Your FinSight access status is now " + new_status + "."
                 conn.execute("INSERT INTO public.finsight_access_notifications(user_id,message) VALUES (%s,%s)",(target_id,notification_message))
-        return jsonify(status=new_status)
+        # Rejection is a permanent removal action: after recording the decision,
+        # delete the rejected identity from Supabase Auth so it cannot sign in.
+        if action == "reject":
+            project_url = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
+            service_role_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+            if not project_url or not service_role_key:
+                return jsonify(error="Rejection deletion is not configured. Set SUPABASE_SERVICE_ROLE_KEY."), 503
+            try:
+                response = requests.delete(
+                    f"{project_url}/auth/v1/admin/users/{target_id}",
+                    headers={
+                        "apikey": service_role_key,
+                        "Authorization": f"Bearer {service_role_key}",
+                        "Accept": "application/json",
+                    },
+                    timeout=(3.05, 12),
+                )
+            except requests.RequestException:
+                return jsonify(error="Request rejected, but the Supabase account could not be deleted. Please retry or review server logs."), 503
+            if response.status_code not in (200, 204):
+                return jsonify(error="Request rejected, but Supabase account deletion failed. Please retry."), 502
+        return jsonify(status=new_status, deleted=(action == "reject"))
     except Exception:
         return jsonify(error="The access status could not be updated"), 503
 
