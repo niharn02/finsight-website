@@ -1771,6 +1771,7 @@ function anRender(roll=true){
   +kcard('Transactions',String(D.n),'receipt',`${D.n===1?'transaction':'transactions'} in selected period`)
   +kcard('Peak month',D.peak&&D.total?D.peak.f:'—','trend',D.peak&&D.total?`${inr(D.peak.v)} spent`:'No spend')
   +kcard('Largest category',top&&top.v?esc(top.c):'—','target',top&&top.v?`${(top.v/D.total*100).toFixed(1)}% of spend`:'No spend');
+  {
   const cards=[],pct=(a,b)=>b?a/b*100:0,dim=k=>new Date(+k.slice(0,4),+k.slice(5,7),0).getDate();
   const add=(prio,tone,icon,title,stat,body)=>cards.push({prio,tone,icon,title,stat,body});
   const money=inr,WDF=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
