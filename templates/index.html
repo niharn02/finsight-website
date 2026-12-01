@@ -1067,7 +1067,7 @@ dialog#exp-dlg{width:min(32rem,calc(100vw - 2rem))}
 </section>
 
 <section data-page="analytics" class="fs-page" hidden aria-labelledby="h-an">
- <div class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between"><div><h1 id="h-an" class="fs-h1" tabindex="-1">Analytics</h1><p class="fs-sub" id="an-sub">Insights from June 2026 to November 2026.</p></div>
+ <div class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between"><div><h1 id="h-an" class="fs-h1" tabindex="-1">Spending Overview</h1><p class="fs-sub" id="an-sub">Understand where your money goes and how your spending changes over time.</p></div>
   <div class="inline-flex rounded-lg border border-border bg-muted/60 p-0.5" role="group" aria-label="Date range" id="an-presets"><button type="button" data-preset="cur" aria-pressed="true">Current month</button><button type="button" data-preset="3" aria-pressed="false">3 months</button><button type="button" data-preset="6" aria-pressed="false">6 months</button></div></div>
  <p id="an-period-notice" class="rounded-lg border border-primary/20 bg-primary/5 px-4 py-3 text-sm text-muted-foreground" role="status" aria-live="polite">Analytics data follows the reporting period selected in the top bar.</p>
  <form class="fs-card fs-an-f" id="an-filters" aria-label="Filter analytics" onsubmit="return false">
@@ -1790,7 +1790,7 @@ function anRender(roll=true){
  anSyncOpts();
  const D=anD=anCompute();
  const rangeValid=D.from<=D.to, from=D.from, to=D.to; // Define range values locally to avoid scope errors.
- {const f=D.from<=D.to?fdate(D.from):'No matching dates',t=D.from<=D.to?fdate(D.to):'';$('#an-sub').textContent=`${f}${t&&t!==f?' to '+t:''}`;$('#an-period-notice').textContent=`Reporting period: ${D.global.month<0?'All months in '+D.global.year:MF[D.global.month]+' '+D.global.year}. The KPIs, category share, weekly and daily patterns, payment methods, and top expenses follow this top-bar selection. The monthly trend ends at the selected period and shows the previous ${anTrN-1} month${anTrN===2?'':'s'} as context.`}
+ {const f=D.from<=D.to?fdate(D.from):'No matching dates',t=D.from<=D.to?fdate(D.to):'';$('#an-sub').textContent='Understand where your money goes and how your spending changes over time.';$('#an-period-notice').textContent=`Reporting period: ${D.global.month<0?'All months in '+D.global.year:MF[D.global.month]+' '+D.global.year}. The KPIs, category share, weekly and daily patterns, payment methods, and top expenses follow this top-bar selection. The monthly trend ends at the selected period and shows the previous ${anTrN-1} month${anTrN===2?'':'s'} as context.`}
  $('#an-fsum').textContent=`${D.n} ${D.n===1?'transaction':'transactions'} · ${inr(D.total)}`;
  const top=D.cats[0];
  $('#an-stats').innerHTML=kcard('Total spent',inr(D.total),'wallet',`${D.n} transactions`,true)
