@@ -1586,8 +1586,10 @@ function anSyncOpts(){
  p.innerHTML=all.map(n=>`<label class="fs-ms-o"><input type="checkbox" value="${esc(n)}"${anF.cats.has(n)?' checked':''}><span>${esc(n)}</span></label>`).join('');
 }
 const iso2=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-const TODAY=new Date(),DATA_END=new Date(2026,10,12),ED=(TODAY>=new Date(2026,5,1)&&TODAY<new Date(2026,11,1))?TODAY:DATA_END,CURM=ED.getMonth();
-const AN_MIN='2026-06-01',AN_END=iso2(ED>DATA_END?ED:DATA_END),AN_BUDGET=0,AN_CUR=`${ED.getFullYear()}-${String(CURM+1).padStart(2,'0')}-01`;
+const TODAY=new Date(),ED=TODAY,CURM=ED.getMonth();
+// Derive date bounds from the current date; the old November 12 cutoff froze
+// dashboard defaults and analytics/add-expense date limits at that date.
+const AN_MIN='2026-06-01',AN_END=iso2(ED),AN_BUDGET=0,AN_CUR=`${ED.getFullYear()}-${String(CURM+1).padStart(2,'0')}-01`;
 let DB_MIN_DATE=AN_MIN;
 const MS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'],MF=['January','February','March','April','May','June','July','August','September','October','November','December'],DN=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
 // Analytics opens on the current month by default, ending on today's date.
