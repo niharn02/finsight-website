@@ -22,7 +22,8 @@
 </div>
 <!-- Finny Mascot Tip Card -->
 
-<!-- Registration Form --><div class="flex flex-col gap-space-md mt-space-xs"><form id="signup-form" class="space-y-space-md"><div class="space-y-2"><label for="full-name">Full name</label><input class="auth-field" id="full-name" type="text" autocomplete="name" required maxlength="100" placeholder="Enter your full name"></div><div class="space-y-2"><label for="email">Email address</label><input class="auth-field" id="email" type="email" autocomplete="email" required placeholder="you@example.com"></div><div class="space-y-2"><label for="password">Password (minimum 8 characters)</label><input class="auth-field" id="password" type="password" autocomplete="new-password" required minlength="8" placeholder="Create a password"></div><div class="space-y-2"><label for="confirm-password">Confirm password</label><input class="auth-field" id="confirm-password" type="password" autocomplete="new-password" required placeholder="Repeat password"></div><button class="auth-action" type="submit">Create Account</button><p id="auth-message" role="status" class="mt-3 text-sm"></p></form><div class="relative py-2 flex items-center"><div class="flex-grow border-t"></div><span class="px-3 text-xs text-on-surface-variant">OR</span><div class="flex-grow border-t"></div></div><button data-google-auth type="button" class="w-full rounded-xl border border-slate-200 bg-white text-slate-700 font-medium py-3 px-4 flex items-center justify-center gap-3 shadow-md"><span>Sign up with Google</span></button><p class="text-center font-body-sm text-body-sm text-on-surface-variant leading-relaxed px-space-xs">By continuing, you agree to FinSight's <a class="text-primary hover:underline" href="terms_of_service.html">Terms of Service</a> and <a class="text-primary hover:underline" href="privacy_policy.html">Privacy Policy</a>.</p></div><!-- Divider with Secondary Nav Prompt -->
+<!-- Google-only registration -->
+<div class="flex flex-col gap-space-md mt-space-xs"><button data-google-auth type="button" class="w-full rounded-xl border border-slate-200 bg-white text-slate-700 font-medium py-3.5 px-4 flex items-center justify-center gap-3 shadow-md hover:bg-slate-50 transition-colors"><svg aria-hidden="true" class="h-5 w-5" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.91 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.45 13.9 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.45-4.55H24v9.02h12.94c-.58 2.96-2.25 5.46-4.72 7.15l7.72 6C44.45 37.95 46.98 31.7 46.98 24.55z"/><path fill="#FBBC05" d="M10.54 28.41A14.5 14.5 0 0 1 9.5 24c0-1.54.26-3.02.73-4.41l-7.98-6.19A24 24 0 0 0 0 24c0 3.87.93 7.52 2.56 10.78l7.98-6.37z"/><path fill="#34A853" d="M24 48c6.47 0 11.91-2.13 15.91-5.83l-7.72-6C30.09 38.1 27.25 39.5 24 39.5c-6.26 0-11.55-4.4-13.46-10.09l-7.98 6.37C6.51 41.62 14.62 48 24 48z"/></svg><span>Sign up with Google</span></button><p id="auth-message" role="status" class="mt-3 text-sm text-center"></p><p class="text-center font-body-sm text-body-sm text-on-surface-variant leading-relaxed px-space-xs">By continuing, you agree to FinSight's <a class="text-primary hover:underline" href="terms_of_service.html">Terms of Service</a> and <a class="text-primary hover:underline" href="privacy_policy.html">Privacy Policy</a>.</p></div><!-- Divider with Secondary Nav Prompt -->
 <div class="pt-space-sm flex flex-col items-center gap-space-md">
 <div class="flex items-center gap-space-xs font-body-sm text-body-sm text-on-surface-variant">
 <span>Already have an account?</span>
@@ -61,72 +62,7 @@
 </div>
 </div>
 </div>
-<script>
-  function togglePasswordVisibility() {
-    const input = document.getElementById('password');
-    const icon = document.getElementById('togglePassIcon');
-    if (!input || !icon) return;
-    if (input.type === 'password') {
-      input.type = 'text';
-      icon.textContent = 'visibility_off';
-    } else {
-      input.type = 'password';
-      icon.textContent = 'visibility';
-    }
-  }
-
-  function checkPasswordStrength(val) {
-    const b1 = document.getElementById('bar1');
-    const b2 = document.getElementById('bar2');
-    const b3 = document.getElementById('bar3');
-    const b4 = document.getElementById('bar4');
-    const label = document.getElementById('strengthText');
-    if (!b1 || !b2 || !b3 || !b4 || !label) return;
-
-    // Reset base colors
-    const neutralClass = 'bg-surface-container-high';
-    b1.className = 'h-1.5 rounded-full transition-colors ' + neutralClass;
-    b2.className = 'h-1.5 rounded-full transition-colors ' + neutralClass;
-    b3.className = 'h-1.5 rounded-full transition-colors ' + neutralClass;
-    b4.className = 'h-1.5 rounded-full transition-colors ' + neutralClass;
-
-    if (!val || val.length === 0) {
-      label.textContent = 'Min. 8 characters';
-      label.className = 'font-label-sm text-label-sm text-on-surface-variant';
-      return;
-    }
-
-    let score = 0;
-    if (val.length >= 8) score++;
-    if (/[A-Z]/.test(val) && /[a-z]/.test(val)) score++;
-    if (/[0-9]/.test(val)) score++;
-    if (/[^A-Za-z0-9]/.test(val)) score++;
-
-    if (score <= 1) {
-      b1.className = 'h-1.5 rounded-full transition-colors bg-state-danger';
-      label.textContent = 'Weak password';
-      label.className = 'font-label-sm text-label-sm text-state-danger';
-    } else if (score === 2) {
-      b1.className = 'h-1.5 rounded-full transition-colors bg-state-warning';
-      b2.className = 'h-1.5 rounded-full transition-colors bg-state-warning';
-      label.textContent = 'Fair security';
-      label.className = 'font-label-sm text-label-sm text-state-warning';
-    } else if (score === 3) {
-      b1.className = 'h-1.5 rounded-full transition-colors bg-primary';
-      b2.className = 'h-1.5 rounded-full transition-colors bg-primary';
-      b3.className = 'h-1.5 rounded-full transition-colors bg-primary';
-      label.textContent = 'Good strength';
-      label.className = 'font-label-sm text-label-sm text-primary';
-    } else {
-      b1.className = 'h-1.5 rounded-full transition-colors bg-state-success';
-      b2.className = 'h-1.5 rounded-full transition-colors bg-state-success';
-      b3.className = 'h-1.5 rounded-full transition-colors bg-state-success';
-      b4.className = 'h-1.5 rounded-full transition-colors bg-state-success';
-      label.textContent = 'Optimal fortress';
-      label.className = 'font-label-sm text-label-sm text-state-success';
-    }
-  }
-</script></main><footer class="w-full bg-surface-container-low shadow-[0_1px_8px_rgba(0,0,0,0.02)] mt-space-xl"><div class="max-w-7xl mx-auto px-margin-mobile lg:px-margin py-space-lg flex flex-col md:flex-row items-center justify-between gap-space-md"><div class="flex items-center gap-space-sm text-on-surface-variant font-label-sm text-label-sm"><span>© 2026 FinSight Inc. All rights reserved.</span></div><div class="flex items-center gap-space-lg font-label-sm text-label-sm"><a class="text-on-surface-variant hover:text-on-surface transition-colors" data-path="privacy-policy" href="privacy_policy.html">Privacy Policy</a><a class="text-on-surface-variant hover:text-on-surface transition-colors" data-path="terms-of-service" href="terms_of_service.html">Terms of Service</a><a class="text-on-surface-variant hover:text-on-surface transition-colors" data-path="security-compliance" href="security.html">Security &amp; Compliance</a><a class="text-on-surface-variant hover:text-on-surface transition-colors" data-path="help-support" href="#">Help Center</a></div></div></footer>
+</main><footer class="w-full bg-surface-container-low shadow-[0_1px_8px_rgba(0,0,0,0.02)] mt-space-xl"><div class="max-w-7xl mx-auto px-margin-mobile lg:px-margin py-space-lg flex flex-col md:flex-row items-center justify-between gap-space-md"><div class="flex items-center gap-space-sm text-on-surface-variant font-label-sm text-label-sm"><span>© 2026 FinSight Inc. All rights reserved.</span></div><div class="flex items-center gap-space-lg font-label-sm text-label-sm"><a class="text-on-surface-variant hover:text-on-surface transition-colors" data-path="privacy-policy" href="privacy_policy.html">Privacy Policy</a><a class="text-on-surface-variant hover:text-on-surface transition-colors" data-path="terms-of-service" href="terms_of_service.html">Terms of Service</a><a class="text-on-surface-variant hover:text-on-surface transition-colors" data-path="security-compliance" href="security.html">Security &amp; Compliance</a><a class="text-on-surface-variant hover:text-on-surface transition-colors" data-path="help-support" href="#">Help Center</a></div></div></footer>
 
 
 
