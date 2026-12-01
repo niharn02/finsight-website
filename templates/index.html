@@ -1671,6 +1671,18 @@ function globalPeriod(){
  let to=m<0?`${y}-12-31`:`${y}-${String(m+1).padStart(2,'0')}-${String(new Date(y,m+1,0).getDate()).padStart(2,'0')}`;
  return {from:from<DB_MIN_DATE?DB_MIN_DATE:from,to:to>AN_END?AN_END:to,month:m,year:y};
 }
+const AN_HIST_BUDGETS={};
+async function loadHistoricalTrendBudgets(){
+ // Fetch each month independently so the trend never reuses the selected month's budget.
+ const end=globalPeriod().to,parts=end.split('-'),ey=Number(parts[0]),em=Number(parts[1])-1;
+ const months=[];for(let i=0;i<12;i++){const d=new Date(ey,em-i,1);months.push(`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`)}
+ await Promise.all(months.map(async key=>{
+  const [y,m]=key.split('-'),period=`${m}-${y}`;
+  try{const res=await fetch(`/api/budgets/categories?month=${encodeURIComponent(period)}`),data=await res.json();if(!res.ok)throw new Error(data.message||'Budget fetch failed');
+   AN_HIST_BUDGETS[key]=(data.data?.categories||[]).reduce((sum,b)=>sum+(Number(b.budget_amount)||0),0);
+  }catch(err){AN_HIST_BUDGETS[key]=null}
+ }));
+}
 function anTrendData(){
  const n=anTrN,all=anAll(),gp=globalPeriod(),end=gp.to||AN_END,ey=+end.slice(0,4),em=+end.slice(5,7)-1;let ms=[];
  for(let k=n-1;k>=0;k--){const d=new Date(ey,em-k,1),y=d.getFullYear(),m=d.getMonth(),key=`${y}-${String(m+1).padStart(2,'0')}`,end=`${key}-${String(new Date(y,m+1,0).getDate()).padStart(2,'0')}`;
@@ -1678,15 +1690,15 @@ function anTrendData(){
  const first=all.reduce((mn,t)=>!mn||t.d<mn?t.d:mn,null),fk=first?mkey(first):null,trimmed=fk&&ms[0].k<fk;
  if(fk)ms=ms.filter(x=>x.k>=fk);
  const done=ms.filter(x=>x.full),base=done.length?done:ms;
- return {ms,trimmed,from:ms[0]&&ms[0].f,budget:totalLimit(),avg:base.reduce((a,x)=>a+x.v,0)/Math.max(1,base.length)}}
-function drawTrend(w,h){const TD=anTrendData(),L=44,Rr=12,T=40,B=30,pw=w-L-Rr,ph=h-T-B,ms=TD.ms,ax=axis(Math.max(TD.budget,TD.avg,...ms.map(m=>m.v)));
+ return {ms,trimmed,from:ms[0]&&ms[0].f,budget:ms.map(x=>({k:x.k,v:AN_HIST_BUDGETS[x.k]??null})),avg:base.reduce((a,x)=>a+x.v,0)/Math.max(1,base.length)}}
+function drawTrend(w,h){const TD=anTrendData(),L=44,Rr=12,T=40,B=30,pw=w-L-Rr,ph=h-T-B,ms=TD.ms,ax=axis(Math.max(TD.avg,...ms.map(m=>m.v),...TD.budget.map(b=>b.v||0)));
  {const el=$('#an-trend-sub');if(el)el.textContent=`Last ${anTrN} months · spend per month vs your budget and average`+(TD.trimmed?` (data starts ${TD.from})`:'')}
- const X=i=>ms.length>1?L+pw*i/(ms.length-1):L+pw/2,Y=v=>T+ph-v/ax.top*ph,pts=ms.map((m,i)=>[X(i),Y(m.v)]);
+ const X=i=>ms.length>1?L+pw*i/(ms.length-1):L+pw/2,Y=v=>T+ph-v/ax.top*ph,pts=ms.map((m,i)=>[X(i),Y(m.v)]),budgetPts=ms.map((m,i)=>TD.budget.find(b=>b.k===m.k)?.v??null);
  const x0=ms.length>1?X(0):L,x1=ms.length>1?X(ms.length-1):L+pw,flat=v=>`M${x0},${Y(v)}L${x1},${Y(v)}`;
  return lgd([['#C3C8D6','Budget'],['#14B8A6',`${ms.length}-month average`],['#4F46E5','Total spent']])+`<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="Monthly spending trend">${gridY(L,pw,T,ph,ax)}`
  +ms.map((m,i)=>`<text x="${X(i)}" y="${T+ph+10}" text-anchor="middle" dominant-baseline="hanging" font-size="12" fill="var(--muted-foreground)">${m.s}</text>`).join('')
- +`<path d="${flat(TD.budget)}" fill="none" stroke="#C3C8D6" stroke-width="1.5" stroke-dasharray="4 4"/><path d="${flat(TD.avg)}" fill="none" stroke="#14B8A6" stroke-width="1.5"/><path d="${mono(pts)}" fill="none" stroke="#4F46E5" stroke-width="2.25"/>`
- +ms.map((m,i)=>`<circle cx="${X(i)}" cy="${Y(m.v)}" r="3.5" fill="#4F46E5" stroke="var(--card)" stroke-width="2"/><circle cx="${X(i)}" cy="${Y(m.v)}" r="14" fill="transparent"${tipA(m.f,'Spent '+inr(m.v)+'<br>Budget '+inr(TD.budget)+'<br>'+ms.length+'-month average '+inr(TD.avg))}/>`).join('')+'</svg>'}
+ +`<path d="${budgetPts.map((v,i)=>v==null?'':`${i===0||budgetPts[i-1]==null?'M':'L'}${X(i)},${Y(v)}`).join('')}" fill="none" stroke="#C3C8D6" stroke-width="1.5" stroke-dasharray="4 4"/><path d="${flat(TD.avg)}" fill="none" stroke="#14B8A6" stroke-width="1.5"/><path d="${mono(pts)}" fill="none" stroke="#4F46E5" stroke-width="2.25"/>`
+ +ms.map((m,i)=>`<circle cx="${X(i)}" cy="${Y(m.v)}" r="3.5" fill="#4F46E5" stroke="var(--card)" stroke-width="2"/><circle cx="${X(i)}" cy="${Y(m.v)}" r="14" fill="transparent"${tipA(m.f,'Spent '+inr(m.v)+'<br>Budget '+inr(TD.budget.find(b=>b.k===m.k)?.v||0)+'<br>'+ms.length+'-month average '+inr(TD.avg))}/>`).join('')+'</svg>'}
 document.addEventListener('click',e=>{const b=e.target.closest('#tr-seg button');if(!b)return;anTrN=+b.dataset.n;
  b.parentNode.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));
  const el=$('#an-c-trend');if(el){el._force=true;el._roll=false;el._draw&&el._draw()}});
@@ -1778,7 +1790,7 @@ function anRender(roll=true){
  anSyncOpts();
  const D=anD=anCompute();
  const rangeValid=D.from<=D.to, from=D.from, to=D.to; // Define range values locally to avoid scope errors.
- {const f=D.from<=D.to?fdate(D.from):'No matching dates',t=D.from<=D.to?fdate(D.to):'';$('#an-sub').textContent=`${f}${t&&t!==f?' to '+t:''} · ${D.global.month<0?'Year '+D.global.year:MF[D.global.month]+' '+D.global.year}`;$('#an-period-notice').textContent=`Reporting period: ${D.global.month<0?'All months in '+D.global.year:MF[D.global.month]+' '+D.global.year}. The KPIs, category share, weekly and daily patterns, payment methods, and top expenses follow this top-bar selection. The monthly trend ends at the selected period and shows the previous ${anTrN-1} month${anTrN===2?'':'s'} as context.`}
+ {const f=D.from<=D.to?fdate(D.from):'No matching dates',t=D.from<=D.to?fdate(D.to):'';$('#an-sub').textContent=`${f}${t&&t!==f?' to '+t:''}`;$('#an-period-notice').textContent=`Reporting period: ${D.global.month<0?'All months in '+D.global.year:MF[D.global.month]+' '+D.global.year}. The KPIs, category share, weekly and daily patterns, payment methods, and top expenses follow this top-bar selection. The monthly trend ends at the selected period and shows the previous ${anTrN-1} month${anTrN===2?'':'s'} as context.`}
  $('#an-fsum').textContent=`${D.n} ${D.n===1?'transaction':'transactions'} · ${inr(D.total)}`;
  const top=D.cats[0];
  $('#an-stats').innerHTML=kcard('Total spent',inr(D.total),'wallet',`${D.n} transactions`,true)
@@ -2132,6 +2144,7 @@ async function loadDatabaseData(){
  const catPanel=$('.fs-ms-p',anCatEl);if(catPanel)catPanel.innerHTML=AN_CATS.map(n=>`<label class="fs-ms-o"><input type="checkbox" value="${esc(n)}"${anF.cats.has(n)?' checked':''}><span>${esc(n)}</span></label>`).join('');
  $('summary span',anPayEl).textContent='All methods';$('summary span',anCatEl).textContent='All categories';
  await loadBudgetAllocations();
+ await loadHistoricalTrendBudgets();
  // Analytics initialization is isolated so a renderer failure cannot abort
  // the shared data load and leave the Budgets page blank.
  try{
