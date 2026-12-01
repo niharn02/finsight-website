@@ -1,59 +1,373 @@
-<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta content="width=device-width, initial-scale=1.0" name="viewport"><meta content="web_standard" name="shell-type"><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet">
-<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet">
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@100..900&amp;display=swap" rel="stylesheet"><style>@layer base{html,body{margin:0;padding:0;}body{overscroll-behavior:none;}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config={darkMode:"class",theme:{extend:{colors:{"tertiary":"#2338c2","tertiary-fixed-dim":"#bcc2ff","secondary-container":"#969eff","inverse-primary":"#bec2ff","accent-bg-dark":"#26316A","surface-subtle-dark":"#1B2338","on-background":"#151c2a","tertiary-fixed":"#dfe0ff","primary-accent-dark":"#5F6BF5","surface-variant":"#dce2f6","surface-container":"#e8edff","on-primary-fixed-variant":"#232bc7","primary-fixed-dim":"#bec2ff","nav-footer-dark":"#04070F","on-error":"#ffffff","background":"#f9f9ff","strong-surface":"#0D1323","state-warning":"#F79009","text-primary-dark":"#FFFFFF","card-bg-dark":"#111729","secondary-fixed-dim":"#bec2ff","state-danger":"#F04438","surface-container-low":"#f1f3ff","primary-fixed":"#e0e0ff","primary":"#2a33cc","on-surface-variant":"#454555","surface-container-lowest":"#ffffff","surface-bright":"#f9f9ff","on-secondary-fixed-variant":"#353c97","border-dark":"#2F3B5C","surface-container-high":"#e1e8fc","on-tertiary-fixed-variant":"#1c32be","state-success":"#12B76A","outline-variant":"#c6c5d8","tertiary-container":"#4154db","surface-tint":"#404ade","text-muted-dark":"#CBD3E6","input-border-light":"#E0E3E8","secondary":"#4d55b1","on-secondary-fixed":"#00036b","on-primary-fixed":"#00016d","outline":"#767686","on-secondary":"#ffffff","surface-dim":"#d3daee","inverse-on-surface":"#edf0ff","inverse-surface":"#29303f","card-bg-light":"#FFFFFF","on-primary":"#ffffff","secondary-fixed":"#e0e0ff","error-container":"#ffdad6","surface-subtle-light":"#F1F3F8","on-primary-container":"#dedeff","page-bg-light":"#F8F9FC","on-tertiary-container":"#dddeff","on-tertiary-fixed":"#000c61","surface-container-highest":"#dce2f6","on-secondary-container":"#29308b","on-error-container":"#93000a","error":"#ba1a1a","text-muted-light":"#696F7B","on-surface":"#151c2a","surface":"#f9f9ff","page-bg-dark":"#070B16","on-tertiary":"#ffffff","accent-bg-light":"#EBF0FE","strong-surface-text":"#B1B7C5","primary-container":"#4650e4","border-light":"#E3E6EC"},borderRadius:{"DEFAULT":"0.25rem","lg":"0.5rem","xl":"0.75rem","full":"9999px"},spacing:{"margin-mobile":"1.25rem","space-xl":"2.5rem","space-sm":"0.5rem","space-md":"1rem","margin":"2rem","gutter":"1.5rem","space-xs":"0.25rem","space-lg":"1.5rem","gutter-mobile":"1rem"},fontFamily:{"headline-lg-mobile":["Geist"],"display-hero-mobile":["Geist"],"body-lg":["Geist"],"label-sm":["Geist"],"label-md":["Geist"],"body-md":["Geist"],"body-sm":["Geist"],"headline-lg":["Geist"],"headline-md":["Geist"],"numeric-metric":["Geist"],"display-hero":["Geist"],"headline-sm":["Geist"]},fontSize:{"headline-lg-mobile":["28px",{"lineHeight":"36px","letterSpacing":"-0.01em","fontWeight":"600"}],"display-hero-mobile":["36px",{"lineHeight":"44px","letterSpacing":"-0.02em","fontWeight":"700"}],"body-lg":["18px",{"lineHeight":"28px","fontWeight":"400"}],"label-sm":["12px",{"lineHeight":"16px","letterSpacing":"0.02em","fontWeight":"500"}],"label-md":["14px",{"lineHeight":"20px","letterSpacing":"0.01em","fontWeight":"500"}],"body-md":["16px",{"lineHeight":"24px","fontWeight":"400"}],"body-sm":["14px",{"lineHeight":"20px","fontWeight":"400"}],"headline-lg":["36px",{"lineHeight":"44px","letterSpacing":"-0.02em","fontWeight":"600"}],"headline-md":["24px",{"lineHeight":"32px","letterSpacing":"-0.01em","fontWeight":"600"}],"numeric-metric":["28px",{"lineHeight":"34px","letterSpacing":"-0.02em","fontWeight":"600"}],"display-hero":["56px",{"lineHeight":"64px","letterSpacing":"-0.03em","fontWeight":"700"}],"headline-sm":["18px",{"lineHeight":"26px","fontWeight":"600"}]}}}};</script><style>.auth-field{width:100%;box-sizing:border-box;padding:12px 14px;border:1px solid #E0E3E8;border-radius:10px;background:white;color:#151c2a;font:inherit;outline:none}.auth-field:focus{border-color:#4650e4;box-shadow:0 0 0 3px rgba(70,80,228,.12)}.auth-action{width:100%;padding:12px 16px;border-radius:10px;background:#2a33cc;color:white;font-weight:600;cursor:pointer}.auth-action:disabled{opacity:.6;cursor:wait}</style><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script src="supabase-config.js"></script></head><body class="bg-background font-body-md text-on-surface antialiased min-h-screen flex flex-col justify-between"><header class="fixed top-0 w-full z-50 bg-surface/80 backdrop-blur-xl shadow-[0_1px_8px_rgba(0,0,0,0.04)]"><div class="h-16 max-w-7xl mx-auto px-margin-mobile lg:px-margin flex items-center justify-between"><div class="flex items-center gap-space-sm"><a class="flex items-center gap-space-sm focus:outline-none focus:ring-2 focus:ring-primary rounded-lg" data-path="landing" href="#"><img alt="FinSight" class="h-8 w-auto object-contain" src="https://lh3.googleusercontent.com/aida-public/AB6AXuAFKwfIgcU2Rvzxy6-JBDrdi-L8kogEaBbw0r60--jdrIpE4bf5GgWPwbaYyZc7ww9ekSyJRHSoz0loYpH_nj2ddcNblweHurTedSOnyZ3xtT3ouBx9X61xIvVehUegswG6ZCtPmOBeEiXEJXXVRpj86PPguTSXsOtRFYvbJndtBk5M_WBYVZM2RBLSPxZa1fYnBOFKWRbgOwRV9sWY1ICFwCFmPZMkAPrXxp9RAyzlg1gZ_NVj7C5U0A"></a></div><nav class="hidden md:flex items-center gap-space-md" data-active-classes="bg-surface-container text-primary font-label-md rounded-lg"><a class="font-label-md text-label-md text-on-surface-variant hover:text-on-surface px-space-sm py-space-xs transition-colors rounded-lg" data-path="landing" href="index.html">Back to Home</a><a aria-current="page" class="px-space-sm py-space-xs transition-colors bg-surface-container text-primary font-label-md rounded-lg" data-path="login" href="#">Sign In</a><a class="font-label-md text-label-md text-on-surface-variant hover:text-on-surface px-space-sm py-space-xs transition-colors rounded-lg" data-path="privacy-policy" href="privacy_policy.html">Privacy</a><a class="font-label-md text-label-md text-on-surface-variant hover:text-on-surface px-space-sm py-space-xs transition-colors rounded-lg" data-path="terms-of-service" href="terms_of_service.html">Terms</a></nav><div class="flex items-center gap-space-sm"><button aria-label="Switch to dark mode" class="w-10 h-10 rounded-lg flex items-center justify-center text-on-surface-variant hover:bg-surface-subtle-light hover:text-on-surface transition-colors" type="button"><span class="material-symbols-outlined text-body-lg">dark_mode</span></button></div></div></header><main class="w-full flex-1 pt-16 bg-background max-w-7xl mx-auto px-margin-mobile lg:px-margin"><div class="flex flex-col w-full py-space-xl">
-<div class="relative w-full max-w-lg mx-auto">
-<!-- Subtle Ambient Glow -->
-<div class="absolute -top-12 -left-12 w-64 h-64 bg-primary/10 rounded-full blur-3xl pointer-events-none"></div>
-<div class="absolute -bottom-12 -right-12 w-64 h-64 bg-tertiary-fixed-dim/30 rounded-full blur-3xl pointer-events-none"></div>
-<!-- Main Card Container -->
-<div class="relative bg-surface-container-lowest shadow-xl rounded-xl p-space-lg md:p-space-xl">
-<!-- Mascot Insight Pill & Header -->
-<div class="flex flex-col items-center text-center space-y-space-sm mb-space-lg">
-<div class="inline-flex items-center gap-space-xs bg-surface-container px-space-md py-1 rounded-full text-primary">
+<!DOCTYPE html><html lang="en" class="h-full"><head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="shell-type" content="web_standard">
+  <title>Sign In — FinSight</title>
+  
+  <!-- Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700;800&amp;family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&amp;display=swap" rel="stylesheet">
+  
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          colors: {
+            "primary": "#4650E4",
+            "primary-dark": "#3640c8",
+            "primary-accent-dark": "#5F6BF5",
+            "accent-blue": "#6275FC",
+            "chart-cyan": "#1CA6D9",
+            "teal": "#24B6A1",
+            "violet": "#9260DA",
+            "page-bg-light": "#F8F9FC",
+            "page-bg-dark": "#070B16",
+            "card-bg-light": "#FFFFFF",
+            "card-bg-dark": "#111729",
+            "surface-subtle-light": "#F1F3F8",
+            "surface-subtle-dark": "#1B2338",
+            "text-primary-light": "#111826",
+            "text-primary-dark": "#FFFFFF",
+            "text-muted-light": "#696F7B",
+            "text-muted-dark": "#CBD3E6",
+            "border-light": "#E3E6EC",
+            "border-dark": "#2F3B5C",
+            "strong-surface": "#0D1323",
+            "nav-footer-dark": "#04070F"
+          },
+          fontFamily: {
+            sans: ['Geist', 'system-ui', '-apple-system', 'sans-serif'],
+          },
+          boxShadow: {
+            'glow': '0 0 50px -10px rgba(70, 80, 228, 0.25)',
+            'glow-cyan': '0 0 45px -10px rgba(28, 166, 217, 0.2)',
+            'card-elevated': '0 20px 40px -15px rgba(15, 23, 42, 0.07), 0 0 1px 1px rgba(227, 230, 236, 0.6)'
+          }
+        }
+      }
+    };
+  </script>
+  
+  <!-- Supabase Scripts as requested -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="supabase-config.js"></script>
 
-<span class="font-label-sm text-label-sm font-semibold uppercase tracking-wider text-primary">Secure Access</span>
-</div>
-<h1 class="font-headline-md text-headline-md text-on-surface">
-          Welcome back to FinSight
-        </h1>
-<p class="font-body-sm text-body-sm text-on-surface-variant max-w-sm">
-          Sign in securely with your Google account to access your personal dashboard and expense records.
-        </p>
-</div>
-<!-- Google-only sign-in button -->
-<div class="space-y-space-md" id="signin-panel"><button data-google-auth type="button" class="w-full bg-white border border-light text-on-surface font-label-md py-3.5 px-space-md rounded-lg shadow-sm flex items-center justify-center gap-3 hover:bg-slate-50 transition-colors"><svg aria-hidden="true" class="h-5 w-5" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.91 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.45 13.9 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.45-4.55H24v9.02h12.94c-.58 2.96-2.25 5.46-4.72 7.15l7.72 6C44.45 37.95 46.98 31.7 46.98 24.55z"/><path fill="#FBBC05" d="M10.54 28.41A14.5 14.5 0 0 1 9.5 24c0-1.54.26-3.02.73-4.41l-7.98-6.19A24 24 0 0 0 0 24c0 3.87.93 7.52 2.56 10.78l7.98-6.37z"/><path fill="#34A853" d="M24 48c6.47 0 11.91-2.13 15.91-5.83l-7.72-6C30.09 38.1 27.25 39.5 24 39.5c-6.26 0-11.55-4.4-13.46-10.09l-7.98 6.37C6.51 41.62 14.62 48 24 48z"/></svg><span class="font-semibold">Sign in with Google</span></button><p id="auth-message" role="status" class="mt-3 text-sm text-center"></p></div>
-</div>
-<!-- Trust Badge -->
-<div class="mt-space-lg flex items-center justify-center gap-space-sm text-on-surface-variant font-label-sm text-label-sm">
-<span class="material-symbols-outlined text-primary text-body-md" style="font-variation-settings: &quot;FILL&quot; 1;">
-        verified_user
-      </span>
-<span>Client-side private ledger • Zero telemetry sales</span>
-</div>
-<!-- Decorative Mini Metric Previews -->
-<div class="mt-space-xl grid grid-cols-2 gap-space-md">
-<div class="bg-surface-container-lowest p-space-md rounded-lg shadow-sm flex items-center gap-space-md">
-<div class="w-10 h-10 rounded-lg bg-surface-container flex items-center justify-center text-primary">
-<span class="material-symbols-outlined">insights</span>
-</div>
-<div class="min-w-0">
-<p class="font-label-sm text-label-sm text-on-surface-variant truncate">Monthly Accuracy</p>
-<p class="font-headline-sm text-headline-sm text-on-surface">99.8%</p>
-</div>
-</div>
-<div class="bg-surface-container-lowest p-space-md rounded-lg shadow-sm flex items-center gap-space-md">
-<div class="w-10 h-10 rounded-lg bg-surface-container flex items-center justify-center text-state-success">
-<span class="material-symbols-outlined">query_stats</span>
-</div>
-<div class="min-w-0">
-<p class="font-label-sm text-label-sm text-on-surface-variant truncate">Auto Categorized</p>
-<p class="font-headline-sm text-headline-sm text-on-surface">42k+ logs</p>
-</div>
-</div>
-</div>
-</div>
-</div>
-</main><footer class="w-full bg-surface-container-low shadow-[0_1px_8px_rgba(0,0,0,0.02)] mt-space-xl"><div class="max-w-7xl mx-auto px-margin-mobile lg:px-margin py-space-lg flex flex-col md:flex-row items-center justify-between gap-space-md"><div class="flex items-center gap-space-sm text-on-surface-variant font-label-sm text-label-sm"><span>© 2026 FinSight Inc. All rights reserved.</span></div><div class="flex items-center gap-space-lg font-label-sm text-label-sm"><a class="text-on-surface-variant hover:text-on-surface transition-colors" data-path="privacy-policy" href="privacy_policy.html">Privacy Policy</a><a class="text-on-surface-variant hover:text-on-surface transition-colors" data-path="terms-of-service" href="terms_of_service.html">Terms of Service</a><a class="text-on-surface-variant hover:text-on-surface transition-colors" data-path="security-compliance" href="security.html">Security &amp; Compliance</a><a class="text-on-surface-variant hover:text-on-surface transition-colors" data-path="help-support" href="#">Help Center</a></div></div></footer>
+  <style>
+    @layer base {
+      html, body {
+        font-family: 'Geist', sans-serif;
+      }
+    }
+    
+    /* Interactive ambient gradient animation */
+    @keyframes float-subtle {
+      0%, 100% { transform: translateY(0px) scale(1); }
+      50% { transform: translateY(-8px) scale(1.02); }
+    }
+    .animate-float {
+      animation: float-subtle 6s ease-in-out infinite;
+    }
+
+    @keyframes pulse-glow {
+      0%, 100% { opacity: 0.4; }
+      50% { opacity: 0.75; }
+    }
+    .animate-pulse-glow {
+      animation: pulse-glow 4s ease-in-out infinite;
+    }
+  </style>
+</head>
+<body class="bg-page-bg-light dark:bg-page-bg-dark text-text-primary-light dark:text-text-primary-dark min-h-screen flex flex-col justify-between selection:bg-primary/20 selection:text-primary transition-colors duration-300">
+
+  <!-- Header / Navigation Bar -->
+  <header class="sticky top-0 w-full z-50 bg-white/80 dark:bg-[#070B16]/80 backdrop-blur-xl border-b border-border-light dark:border-border-dark transition-colors duration-300">
+    <div class="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
+      <!-- Logo Lockup -->
+      <a href="index.html" class="flex items-center gap-3 group focus:outline-none focus:ring-2 focus:ring-primary rounded-lg">
+        <img src="https://lh3.googleusercontent.com/aida-public/AB6AXuAFEO_76u3-uur3gxStfTTyVA0LYYE8SrfTm6LvtdYrX0uXF2xBD3HICDXZZOsDJzWXGJAVxG1CTGfRNHACa8qV5aKoT4V6T4qhjIKgvz5LJ8ZTr3GkVIuQ1JVAxpHZiDfs5h_TmyYUKYs4LeqI6evkr-mlZKBFAY1-vS5svtLkMwMfU4SP5nzlhl8tDKWlS5W-XtaBu1ffPhkXSh9Z3pDvoWLEUV_20jFeDrAk7OTHCAdiHGcYIwpSPw" alt="FinSight" class="h-8 w-auto object-contain transition-transform group-hover:scale-[1.02]" onerror="this.onerror=null; this.src='https://lh3.googleusercontent.com/aida-public/AB6AXuCAUrDmx3oJx1vH0yVvhf9rS282ORV50ZIsBegeDXMaJyNalRSa_lhqewT4afBh5uAokg4TApVYIVWPiWHHUKWeEFrkdDyy-THiMo6Q_TFcqPRowPfdv_Aa-ya67jINH27a2XPdU2zpNL3jtl4Cm5NqVlaozouyuYbeNbfcNdRO1eblaaJgAEEm7FAACF9g-N5Toa_808FWGIjK-EK162fg_Fa4f9OI2bfhjyZFmINkHefwCNSI9y4VmQ';">
+      </a>
+
+      <!-- Navigation Links -->
+      <nav class="hidden md:flex items-center gap-1 sm:gap-2">
+        <a href="index.html" class="px-3.5 py-1.5 text-sm font-medium text-text-muted-light dark:text-text-muted-dark hover:text-text-primary-light dark:hover:text-text-primary-dark hover:bg-surface-subtle-light dark:hover:bg-surface-subtle-dark rounded-lg transition-colors flex items-center gap-1.5">
+          <span class="material-symbols-outlined text-[18px]">arrow_back</span>
+          <span>Back to Home</span>
+        </a>
+        <a href="privacy_policy.html" class="px-3.5 py-1.5 text-sm font-medium text-text-muted-light dark:text-text-muted-dark hover:text-text-primary-light dark:hover:text-text-primary-dark hover:bg-surface-subtle-light dark:hover:bg-surface-subtle-dark rounded-lg transition-colors">Privacy</a>
+        <a href="terms_of_service.html" class="px-3.5 py-1.5 text-sm font-medium text-text-muted-light dark:text-text-muted-dark hover:text-text-primary-light dark:hover:text-text-primary-dark hover:bg-surface-subtle-light dark:hover:bg-surface-subtle-dark rounded-lg transition-colors">Terms</a>
+        <a href="security.html" class="px-3.5 py-1.5 text-sm font-medium text-text-muted-light dark:text-text-muted-dark hover:text-text-primary-light dark:hover:text-text-primary-dark hover:bg-surface-subtle-light dark:hover:bg-surface-subtle-dark rounded-lg transition-colors">Security</a>
+      </nav>
+
+      <!-- Theme Switcher & Status -->
+      <div class="flex items-center gap-3">
+        
+        <button id="theme-toggle" type="button" aria-label="Switch between light and dark mode" class="w-10 h-10 rounded-xl flex items-center justify-center text-text-muted-light dark:text-text-muted-dark hover:bg-surface-subtle-light dark:hover:bg-surface-subtle-dark hover:text-text-primary-light dark:hover:text-text-primary-dark border border-border-light dark:border-border-dark transition-all duration-200">
+          <span id="theme-icon" class="material-symbols-outlined text-[20px]">dark_mode</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Hero / Sign-In Experience -->
+  <main class="flex-1 flex items-center justify-center relative overflow-hidden py-12 px-4 sm:px-6 lg:px-8">
+    <!-- Ambient Background Blobs & Grid Pattern -->
+    <div class="absolute inset-0 pointer-events-none opacity-40 dark:opacity-20" style="background-image: radial-gradient(rgba(70, 80, 228, 0.15) 1px, transparent 1px); background-size: 28px 28px;"></div>
+    
+    <div class="absolute -top-32 left-1/2 -translate-x-1/2 w-[700px] h-[350px] bg-gradient-to-r from-primary/20 via-chart-cyan/15 to-violet/20 blur-[100px] pointer-events-none animate-pulse-glow"></div>
+    <div class="absolute bottom-0 right-10 w-[420px] h-[420px] bg-primary/10 rounded-full blur-[120px] pointer-events-none"></div>
+
+    <div class="w-full max-w-5xl mx-auto relative z-10">
+      
+      <!-- Interactive Grid: Left Brand Experience & Right Auth Card -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+        
+        <!-- Left Side: FinSight Brand Value & Clarry Mascot Showcase (5 cols) -->
+        <div class="lg:col-span-6 flex flex-col justify-center space-y-6 lg:pr-4">
+          <!-- Mini Pill -->
+          <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-primary/10 dark:bg-primary/20 border border-primary/20 text-primary dark:text-primary-accent-dark w-fit text-xs font-semibold tracking-wide">
+            <span class="material-symbols-outlined text-sm">verified_user</span>
+            <span>SOVEREIGN PERSONAL EXPENSE INTELLIGENCE</span>
+          </div>
+
+          <!-- Main Value Prop Headline -->
+          <div class="space-y-3">
+            <h1 class="text-3xl sm:text-4xl lg:text-[42px] font-extrabold tracking-tight leading-[1.15] text-text-primary-light dark:text-text-primary-dark">
+              Your Finances, <br>
+              <span class="bg-gradient-to-r from-primary via-chart-cyan to-violet bg-clip-text text-transparent">In Crystal Focus.</span>
+            </h1>
+            <p class="text-base sm:text-lg text-text-muted-light dark:text-text-muted-dark leading-relaxed">
+              Step into your calm financial ledger. Track category budgets, review multi-currency expenses, and converse with Clarry for instant arithmetic clarity.
+            </p>
+          </div>
+
+          <!-- Clarry Companion Card Preview -->
+          <div class="p-4 sm:p-5 rounded-2xl bg-white/70 dark:bg-card-bg-dark/80 backdrop-blur-md border border-border-light dark:border-border-dark shadow-sm flex items-start gap-4 hover:border-primary/40 transition-colors">
+            <div class="relative shrink-0">
+              <img src="https://lh3.googleusercontent.com/aida-public/AB6AXuAMx8qBEJX793wkOjcg2PZqCGq2YkHCVW1RH_o-fx4zB8KKVEHXH6myAaVl-MISoGnVqWNPvv1aYC9qrjs2e0saRKE_22JrBd6G_5DaW8mgih5P2eoJVRkpm6R19u8-2SWK4r3KWMTMVhdsMRDAIP8zH2bj6xPXh-_SFdS33XD4ick1gKWtNlapkjnq0_n5cpf_VAUaAjmxYG-lN-yBhmNf8XVhfJ6hGwwD4xZ5ENjHRxt3cZo61yL7Zw" alt="Clarry Mascot" class="w-14 h-14 rounded-2xl object-cover shadow-sm animate-float">
+              <div class="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-emerald-500 border-2 border-white dark:border-[#111729]"></div>
+            </div>
+            <div class="space-y-1">
+              <div class="flex items-center gap-2">
+                <span class="text-sm font-semibold text-text-primary-light dark:text-text-primary-dark">Clarry</span>
+                <span class="text-[10px] font-medium px-2 py-0.5 rounded-full bg-primary/10 text-primary dark:text-primary-accent-dark">Financial Co-Pilot</span>
+              </div>
+              <p class="text-xs text-text-muted-light dark:text-text-muted-dark leading-relaxed">
+                “Sign in with your Google account to explore your expense log and see category spending breakdowns in real-time!”
+              </p>
+            </div>
+          </div>
+
+          <!-- 3 Micro Value Badges -->
+          <div class="grid grid-cols-3 gap-3 pt-2">
+            <div class="p-3 rounded-xl bg-surface-subtle-light/60 dark:bg-surface-subtle-dark/60 border border-border-light dark:border-border-dark/60">
+              <div class="flex items-center gap-1.5 text-primary dark:text-primary-accent-dark mb-1">
+                <span class="material-symbols-outlined text-base">lock</span>
+                <span class="text-xs font-semibold">Private</span>
+              </div>
+              <p class="text-[11px] text-text-muted-light dark:text-text-muted-dark leading-tight">Zero ad-telemetry or credential scraping.</p>
+            </div>
+            <div class="p-3 rounded-xl bg-surface-subtle-light/60 dark:bg-surface-subtle-dark/60 border border-border-light dark:border-border-dark/60">
+              <div class="flex items-center gap-1.5 text-chart-cyan mb-1">
+                <span class="material-symbols-outlined text-base">currency_rupee</span>
+                <span class="text-xs font-semibold">INR Native</span>
+              </div>
+              <p class="text-[11px] text-text-muted-light dark:text-text-muted-dark leading-tight">Multi-currency dashboards at ₹ default.</p>
+            </div>
+            <div class="p-3 rounded-xl bg-surface-subtle-light/60 dark:bg-surface-subtle-dark/60 border border-border-light dark:border-border-dark/60">
+              <div class="flex items-center gap-1.5 text-violet mb-1">
+                <span class="material-symbols-outlined text-base">bolt</span>
+                <span class="text-xs font-semibold">Instant</span>
+              </div>
+              <p class="text-[11px] text-text-muted-light dark:text-text-muted-dark leading-tight">Fast 1-click Google OAuth authentication.</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Side: Focused Google Sign-In Card (6 cols) -->
+        <div class="lg:col-span-6 w-full max-w-md mx-auto">
+          <div class="relative bg-card-bg-light dark:bg-card-bg-dark rounded-3xl p-7 sm:p-9 shadow-card-elevated border border-border-light dark:border-border-dark backdrop-blur-sm transition-all">
+            
+            <!-- Card Top Corner Accent Bar -->
+            <div class="absolute top-0 left-8 right-8 h-[3px] bg-gradient-to-r from-primary via-chart-cyan to-violet rounded-full"></div>
+
+            <!-- Card Header -->
+            <div class="text-center space-y-2 mb-8 pt-2">
+              <div class="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-primary/10 text-primary dark:bg-primary/20 dark:text-primary-accent-dark mx-auto mb-2">
+                <span class="material-symbols-outlined text-2xl">shield_person</span>
+              </div>
+              <h2 class="text-2xl font-bold tracking-tight text-text-primary-light dark:text-text-primary-dark">
+                Welcome back
+              </h2>
+              <p class="text-sm text-text-muted-light dark:text-text-muted-dark">
+                Continue to your FinSight workspace
+              </p>
+            </div>
+
+            <!-- Google Authentication Button Container -->
+            <div class="space-y-4" id="signin-panel">
+              <button id="google-signin-btn" data-google-auth="" type="button" class="w-full relative group overflow-hidden bg-white dark:bg-[#1a2138] border-2 border-border-light dark:border-border-dark hover:border-primary dark:hover:border-primary-accent-dark text-text-primary-light dark:text-text-primary-dark font-medium py-3.5 px-5 rounded-2xl shadow-sm hover:shadow-glow transition-all duration-300 flex items-center justify-center gap-3.5 active:scale-[0.99] focus:outline-none focus:ring-4 focus:ring-primary/20">
+                
+                <!-- Google Multi-Color SVG -->
+                <svg aria-hidden="true" class="h-5 w-5 shrink-0 transition-transform group-hover:scale-110 duration-200" viewBox="0 0 48 48">
+                  <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.91 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.45 13.9 17.74 9.5 24 9.5z"></path>
+                  <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.45-4.55H24v9.02h12.94c-.58 2.96-2.25 5.46-4.72 7.15l7.72 6C44.45 37.95 46.98 31.7 46.98 24.55z"></path>
+                  <path fill="#FBBC05" d="M10.54 28.41A14.5 14.5 0 0 1 9.5 24c0-1.54.26-3.02.73-4.41l-7.98-6.19A24 24 0 0 0 0 24c0 3.87.93 7.52 2.56 10.78l7.98-6.37z"></path>
+                  <path fill="#34A853" d="M24 48c6.47 0 11.91-2.13 15.91-5.83l-7.72-6C30.09 38.1 27.25 39.5 24 39.5c-6.26 0-11.55-4.4-13.46-10.09l-7.98 6.37C6.51 41.62 14.62 48 24 48z"></path>
+                </svg>
+                
+                <span class="text-[15px] font-semibold tracking-tight">Sign in with Google</span>
+              </button>
+
+              <!-- Live Auth Message Banner -->
+              <div id="auth-status-box" class="hidden p-3 rounded-xl text-xs text-center border font-medium">
+                <p id="auth-message" role="status"></p>
+              </div>
+
+              <!-- Interactive Simulated Login Handler for Preview -->
+              <p class="text-[12px] text-center text-text-muted-light dark:text-text-muted-dark">
+                Single sign-on protected by Supabase Auth with PKCE flow.
+              </p>
+            </div>
+
+            <!-- Divider -->
+            <div class="relative my-7">
+              <div class="absolute inset-0 flex items-center">
+                <div class="w-full border-t border-border-light dark:border-border-dark"></div>
+              </div>
+              <div class="relative flex justify-center text-xs uppercase">
+                <span class="bg-card-bg-light dark:bg-card-bg-dark px-3 text-text-muted-light dark:text-text-muted-dark font-medium tracking-wider">Account security</span>
+              </div>
+            </div>
+
+            <!-- Security Assurance List -->
+            <div class="space-y-3 bg-surface-subtle-light/60 dark:bg-surface-subtle-dark/50 p-4 rounded-2xl border border-border-light/70 dark:border-border-dark/60 text-xs">
+              <div class="flex items-center gap-2.5 text-text-primary-light dark:text-text-primary-dark">
+                <span class="material-symbols-outlined text-emerald-500 text-base shrink-0">check_circle</span>
+                <span>Encrypted HTTPS &amp; server-side access controls</span>
+              </div>
+              <div class="flex items-center gap-2.5 text-text-primary-light dark:text-text-primary-dark">
+                <span class="material-symbols-outlined text-emerald-500 text-base shrink-0">check_circle</span>
+                <span>No password storage — authentication handled by Google</span>
+              </div>
+              <div class="flex items-center gap-2.5 text-text-primary-light dark:text-text-primary-dark">
+                <span class="material-symbols-outlined text-emerald-500 text-base shrink-0">check_circle</span>
+                <span>Authorized users and invited accounts only</span>
+              </div>
+            </div>
+
+            <!-- Security Notice Footer in Card -->
+            <p class="text-[11px] text-center text-text-muted-light dark:text-text-muted-dark mt-6">
+              By signing in, you agree to our 
+              <a href="terms_of_service.html" class="underline hover:text-primary dark:hover:text-primary-accent-dark">Terms</a> 
+              and 
+              <a href="privacy_policy.html" class="underline hover:text-primary dark:hover:text-primary-accent-dark">Privacy Policy</a>.
+            </p>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- Bottom Interactive Feature Strip (Monthly Accuracy & Auto-Categorized Logs) -->
+      <div class="mt-14 pt-8 border-t border-border-light/80 dark:border-border-dark/80 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">        <div class="p-4 rounded-2xl bg-white dark:bg-card-bg-dark border border-border-light dark:border-border-dark flex items-center gap-3.5 shadow-sm">
+          <div class="w-10 h-10 rounded-xl bg-primary/10 text-primary dark:text-primary-accent-dark flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-xl">insights</span>
+          </div>
+          <div>
+            <p class="text-xs text-text-muted-light dark:text-text-muted-dark font-medium">Spending Insights</p>
+            <p class="text-sm font-bold text-text-primary-light dark:text-text-primary-dark">Understand your spending</p>
+          </div>
+        </div>
+
+        <div class="p-4 rounded-2xl bg-white dark:bg-card-bg-dark border border-border-light dark:border-border-dark flex items-center gap-3.5 shadow-sm">
+          <div class="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-xl">receipt_long</span>
+          </div>
+          <div>
+            <p class="text-xs text-text-muted-light dark:text-text-muted-dark font-medium">Expense Tracking</p>
+            <p class="text-sm font-bold text-text-primary-light dark:text-text-primary-dark">Organised transactions</p>
+          </div>
+        </div>
+
+        <div class="p-4 rounded-2xl bg-white dark:bg-card-bg-dark border border-border-light dark:border-border-dark flex items-center gap-3.5 shadow-sm">
+          <div class="w-10 h-10 rounded-xl bg-chart-cyan/10 text-chart-cyan flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-xl">smart_toy</span>
+          </div>
+          <div>
+            <p class="text-xs text-text-muted-light dark:text-text-muted-dark font-medium">Clarry AI</p>
+            <p class="text-sm font-bold text-text-primary-light dark:text-text-primary-dark">Smart financial assistance</p>
+          </div>
+        </div>
+
+        <div class="p-4 rounded-2xl bg-white dark:bg-card-bg-dark border border-border-light dark:border-border-dark flex items-center gap-3.5 shadow-sm">
+          <div class="w-10 h-10 rounded-xl bg-violet/10 text-violet flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-xl">verified_user</span>
+          </div>
+          <div>
+            <p class="text-xs text-text-muted-light dark:text-text-muted-dark font-medium">Privacy-focused</p>
+            <p class="text-sm font-bold text-text-primary-light dark:text-text-primary-dark">Secure personal data</p>
+          </div>
+        </div></div>
+
+    </div>
+  </main>
+
+  <!-- Global Footer Matching Legal Standards -->
+  <footer class="w-full bg-white dark:bg-[#04070F] border-t border-border-light dark:border-border-dark py-6 transition-colors duration-300">
+    <div class="max-w-7xl mx-auto px-6 flex flex-col md:flex-row items-center justify-between gap-4">
+      <div class="flex items-center gap-2 text-xs text-text-muted-light dark:text-text-muted-dark font-medium">
+        <span>© 2026 FinSight Technologies Inc. All rights reserved.</span>
+      </div>
+      <div class="flex flex-wrap items-center gap-6 text-xs font-medium">
+        <a href="privacy_policy.html" class="text-text-muted-light dark:text-text-muted-dark hover:text-text-primary-light dark:hover:text-text-primary-dark transition-colors">Privacy Policy</a>
+        <a href="terms_of_service.html" class="text-text-muted-light dark:text-text-muted-dark hover:text-text-primary-light dark:hover:text-text-primary-dark transition-colors">Terms of Service</a>
+        <a href="security.html" class="text-text-muted-light dark:text-text-muted-dark hover:text-text-primary-light dark:hover:text-text-primary-dark transition-colors">Security &amp; Compliance</a>
+        <a href="index.html#faq" class="text-text-muted-light dark:text-text-muted-dark hover:text-text-primary-light dark:hover:text-text-primary-dark transition-colors">Help Center</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Theme & Auth Functionality Script -->
+  <script>
+    // Theme Management synced to fs-theme key
+    const themeToggleBtn = document.getElementById('theme-toggle');
+    const themeIcon = document.getElementById('theme-icon');
+
+    function applyTheme(theme) {
+      if (theme === 'dark') {
+        document.documentElement.classList.add('dark');
+        themeIcon.textContent = 'light_mode';
+        themeToggleBtn.setAttribute('aria-label', 'Switch to light mode');
+      } else {
+        document.documentElement.classList.remove('dark');
+        themeIcon.textContent = 'dark_mode';
+        themeToggleBtn.setAttribute('aria-label', 'Switch to dark mode');
+      }
+      localStorage.setItem('fs-theme', theme);
+    }
+
+    const currentTheme = localStorage.getItem('fs-theme') || 'light';
+    applyTheme(currentTheme);
+
+    // Reveal the status banner whenever the shared Supabase script displays a message.
+    const authMessage = document.getElementById('auth-message');
+    const authStatusBox = document.getElementById('auth-status-box');
+    if (authMessage && authStatusBox) {
+      const statusObserver = new MutationObserver(() => {
+        authStatusBox.classList.toggle('hidden', !authMessage.textContent.trim());
+      });
+      statusObserver.observe(authMessage, { childList: true, characterData: true, subtree: true });
+    }
+
+    themeToggleBtn.addEventListener('click', () => {
+      const isDark = document.documentElement.classList.contains('dark');
+      applyTheme(isDark ? 'light' : 'dark');
+    });
+
+  </script>
+
 
 
 
