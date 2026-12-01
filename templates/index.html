@@ -1941,7 +1941,7 @@ function dashModel(){
  const cmp=[];for(let offset=3;offset>=0;offset--){const d=new Date(selectedYear(),m-offset,1),cm=d.getMonth(),cy=d.getFullYear();cmp.push({s:MS[cm],f:`${MS[cm]} ${cy}`,v:sumRows(ALLTX().filter(t=>t.date.getFullYear()===cy&&t.date.getMonth()===cm))})}
  return{m,rows,dim,last,total,lim,prev,pn,cum,cats,cmp,catItems:cats.map(x=>({v:x.v,c:anCol(x.c),l:x.c,k:x.c}))}}
 let trendHighlight=null;
-function dTrend(w,h){const M=dd.M,pace=d=>M.lim*d/M.dim,isCurrent=M.m===CURM&&selectedYear()===ED.getFullYear(),elapsed=ED.getDate(),projection=isCurrent&&elapsed>=3?M.total/elapsed*M.dim:null,L=44,Rr=12,T=10,B=30,pw=w-L-Rr,ph=h-T-B,dim=M.dim,ax=axis(Math.max(M.lim,M.cum[M.cum.length-1]||0,projection||0)),X=d=>L+pw*(d-1)/Math.max(1,dim-1),Y=v=>T+ph-v/ax.top*ph;
+function dTrend(w,h){const M=dd.M,pace=d=>M.lim*d/M.dim,isCurrent=M.m===CURM&&selectedYear()===ED.getFullYear(),elapsed=ED.getDate(),projection=isCurrent&&elapsed>=7?M.total/elapsed*M.dim:null,L=44,Rr=12,T=10,B=30,pw=w-L-Rr,ph=h-T-B,dim=M.dim,ax=axis(Math.max(M.lim,M.cum[M.cum.length-1]||0,projection||0)),X=d=>L+pw*(d-1)/Math.max(1,dim-1),Y=v=>T+ph-v/ax.top*ph;
  const pts=M.cum.map((v,i)=>[X(i+1),Y(v)]);let g=gridY(L,pw,T,ph,ax);
  for(let d=1;d<=dim;d+=5)g+=`<text x="${X(d)}" y="${T+ph+10}" text-anchor="middle" dominant-baseline="hanging" font-size="12" fill="var(--muted-foreground)">${d}</text>`;
  const dimOp=k=>trendHighlight&&trendHighlight!==k?.28:1;
@@ -2000,16 +2000,17 @@ function renderDash(roll=false){
    +(()=>{
    // Month-end projection: current daily pace extended to the last day of the month.
    // A finished (past) month simply reports its final total.
-   const isCur=M.m===CURM&&selectedYear()===ED.getFullYear(),elapsed=ED.getDate(),done=!isCur||elapsed>=M.dim,ready=!isCur||elapsed>=3;
+   const isCur=M.m===CURM&&selectedYear()===ED.getFullYear(),elapsed=ED.getDate(),done=!isCur||elapsed>=M.dim,ready=!isCur||elapsed>=7;
    // For the current month, divide by calendar days elapsed (including days with no expenses).
-   // Avoid presenting a volatile projection until at least three calendar days have passed.
+   // Avoid presenting a volatile projection until at least seven calendar days have passed.
    const perDay=M.total/Math.max(1,elapsed),proj=done?M.total:perDay*M.dim;
    let foot;
-   if(!ready){foot='<span class="text-muted-foreground">Projection available after 3 calendar days</span>';return kcard('Projected Month-End Spend','—','trend','',false,foot)}
+   if(!ready){foot='<span class="text-muted-foreground">Projection available after 7 calendar days</span>';return kcard('Estimated Month-End Spending','—','trend','',false,foot)}
    if(M.lim>0){const diff=proj-M.lim,over=diff>0;foot=`<span class="font-medium ${over?'text-destructive':'text-success'}">${over?inr(diff)+' over':inr(-diff)+' under'} budget</span>`}
    else foot='<span class="text-muted-foreground">No budget set</span>';
    if(!done)foot+=`<span class="text-muted-foreground">at ${inr(perDay)}/day</span>`;
-   return kcard('Projected Month-End Spend',inr(proj),'trend','',false,foot);
+   if(!done&&elapsed>=7&&elapsed<=14)foot+=`<span class="text-muted-foreground">Early estimate · ${elapsed} days of data</span>`;
+   return kcard('Estimated Month-End Spending',inr(proj),'trend','',false,foot);
   })()
    +kcard('Avg. Daily Spending',inr(av),'calendar','',false,pav!=null?`${delta(pct1(av-pav,pav))}<span class="text-muted-foreground">vs ${pn}</span>`:'<span class="text-muted-foreground">No earlier month</span>')}
  /* trend */
