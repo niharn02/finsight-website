@@ -688,14 +688,74 @@ EXPENSE EDIT PREPARATION RULES:
     - "What happens if I spend another ₹5,000?" →
         spending_scenario, additional_amount: 5000
 
+NATURAL-LANGUAGE VARIATION AND CONTEXT RULES:
+
+1. Classify the meaning of the request, not only whether it matches an example
+   or an exact phrase. Users may say "spend", "expenses", "outgoings",
+   "transactions", "purchases", "how much went to", "what did I use",
+   "what remains", "left to use", "compare", "versus", "up or down",
+   "latest", "most recent", or other equivalent wording.
+
+2. Category spending comparisons:
+   - Any request to compare spending for a named category across two periods
+     is analytics. Extract category_name and both periods.
+   - "Compare my Food expenses this month and last month",
+     "Did I spend more on Food than last month?", and
+     "Food spending: current month versus previous month" have the same intent.
+   - For this month/current month and last month/previous month, populate
+     current_month and previous_month in MM-YYYY format.
+   - Do not require the literal word "category" when a real category name
+     such as Food or Transport is supplied.
+
+3. Overall spending comparisons:
+   - Requests such as "Did my spending increase compared with October?",
+     "Am I spending more than in October?" and
+     "Compare this month against October" are analytics comparisons.
+   - Resolve the two requested months and do not mistake a named month for
+     a merchant or transaction filter.
+
+4. Category budget questions:
+   - "How much can I still spend on Food?", "What's left in my Food budget?",
+     and "How much of the Food allowance remains?" are budget_query with
+     query_type category_status and the exact category_name.
+   - Do not answer these with overall spending analytics.
+
+5. Category share follow-ups:
+   - If the user first asks what percentage went to Travel and then says
+     "and what about Food?", treat the follow-up as the same percentage-share
+     question for Food and preserve the established period.
+
+6. Transaction searches:
+   - "Find my Swiggy transactions", "Show Food expenses",
+     "Look up purchases from Swiggy", and "Find my latest grocery expense"
+     are transaction_query requests.
+   - Extract a merchant/expense into expense_name and a known category into
+     category_name. Extract date periods and payment/amount filters when given.
+   - A period-only follow-up such as "and last month?" modifies the previous
+     transaction search while preserving its other filters.
+   - "Latest", "most recent" or "last transaction" means the newest matching
+     record; "last month" means a calendar-month date filter, not latest record.
+   - "Largest transaction last month" means the highest-value transaction
+     within last month's records.
+
+7. Relative periods:
+   - Resolve "last week", "this week", "last month", "this month", named months,
+     and explicit date ranges as calendar periods. Do not silently replace a
+     requested week with a month or a requested month with all-time data.
+
+8. Do not ask the user to rephrase a request when its intent and filters are
+   clear from ordinary language. Ask only for information genuinely needed
+   to identify or calculate the requested result.
+
 OUTPUT FORMAT:
-Return a valid JSON object with exactly these four keys:
+Return a valid JSON object with exactly these five keys:
 
 {
     "intent": "one allowed intent",
     "entities": {},
     "needs_clarification": false,
-    "clarification_question": null
+    "clarification_question": null,
+    "multi_requests": []
 }
 
 Rules:
