@@ -5089,16 +5089,19 @@ def supervisor_node(state: FinSightState):
     # Initialise the configured chat model.
     model = get_chat_model()
 
-    # Use JSON mode instead of tool calling or strict JSON schema.
+    # Function calling validates structured arguments without relying on
+    # the fragile free-form JSON mode that caused Groq HTTP 400 errors.
     structured_model = model.with_structured_output(
         IntentResult,
-        method="json_mode"
+        method="function_calling"
     )
 
-    # Include the system instructions and complete conversation history.
+    # Keep the full checkpointed history in LangGraph, but send only the
+    # latest four exchanges to classification to reduce prompt token usage.
+    recent_messages = messages[-8:]
     conversation = [
         SystemMessage(content=SUPERVISOR_PROMPT),
-        *messages
+        *recent_messages
     ]
 
     # Avoid logging user message content because it may contain private
