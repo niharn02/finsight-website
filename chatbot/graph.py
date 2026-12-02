@@ -2232,9 +2232,16 @@ def _resolve_analytics_period(message, today=None):
         return date(today.year - 1, 1, 1), date(today.year - 1, 12, 31)
 
     # Last N months includes the current partial month as one calendar bucket.
-    rolling_months = re.search(r"\blast\s+(\d{1,2})\s+months?\b", text)
+    rolling_months = re.search(
+        r"\blast\s+(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\s+months?\b",
+        text,
+    )
     if rolling_months:
-        count = max(1, min(int(rolling_months.group(1)), 24))
+        count_words = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+                       "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
+        raw_count = rolling_months.group(1)
+        count = count_words.get(raw_count, int(raw_count) if raw_count.isdigit() else 3)
+        count = max(1, min(count, 24))
         month_index = today.year * 12 + today.month - 1 - (count - 1)
         year, month_zero_based = divmod(month_index, 12)
         return date(year, month_zero_based + 1, 1), today
@@ -2704,7 +2711,7 @@ def detect_period_analytics_request(message):
         "category_percentages": r"\b(?:category|categories)[\s-]+(?:wise[\s-]+)?spending\b|\bspending\s+by\s+categor(?:y|ies)\b|\bcategory\s+breakdown\b|\bcategory[\s-]+percentages\b",
         "payment_method_analysis": r"\b(?:payment\s+methods?|payment\s+method\s+analysis|spending\s+by\s+payment\s+methods?)\b",
         "top_expenses": r"\b(?:top|largest|biggest|highest)(?:\s+\d{1,2})?\s+expenses?\b|\bmost\s+expensive\s+transactions?\b",
-        "monthly_trend": r"\bmonthly\s+(?:spending\s+)?trends?\b|\bspending\s+trend\b|\bcompare\s+(?:my\s+)?spending\s+over\s+(?:the\s+)?last\s+\d{1,2}\s+months?\b",
+        "monthly_trend": r"\bmonthly\s+(?:spending\s+)?trends?\b|\bspending\s+trend\b|\bcompare\s+(?:my\s+)?spending\s+over\s+(?:the\s+)?last\s+(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\s+months?\b",
         "total_spending": r"\b(?:overall\s+spending|overall\s+expenses|show\s+(?:me\s+)?(?:my\s+)?spending|show\s+(?:me\s+)?(?:my\s+)?expenses|total\s+spending|total\s+spent|total\s+expenses|how\s+much\s+(?:have|did)\s+i\s+spent|how\s+much\s+(?:have|did)\s+i\s+spend)\b",
     }
 
@@ -2729,7 +2736,7 @@ def detect_period_analytics_request(message):
     # Trends default to twelve months; explicit "last N months" uses N
     # calendar-month buckets, including the current partial month.
     if analytics_type == "monthly_trend":
-        if not re.search(r"\blast\s+\d{1,2}\s+months?\b", message):
+        if not re.search(r"\blast\s+(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\s+months?\b", message):
             month_index = end.year * 12 + end.month - 1 - 11
             year, month_index = divmod(month_index, 12)
             start = start.replace(year=year, month=month_index + 1, day=1)
