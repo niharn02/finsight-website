@@ -2968,7 +2968,8 @@ def _parse_add_expense_details(message, existing=None):
         candidate = text
         candidate = re.sub(
             r"(?:₹|rs\.?\s*)[\d][\d,]*(?:\.\d{1,2})?"
-            r"|\bamount\s*(?:is|of|=|:)?\s*[\d][\d,]*(?:\.\d{1,2})?",
+            r"|\bamount\s*(?:is|of|=|:)?\s*[\d][\d,]*(?:\.\d{1,2})?"
+            r"|\bfor\s+(?:₹\s*)?[\d][\d,]*(?:\.\d{1,2})?",
             " ", candidate, flags=re.IGNORECASE
         )
         candidate = re.sub(
