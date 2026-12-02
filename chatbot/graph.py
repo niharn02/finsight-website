@@ -5142,13 +5142,18 @@ def supervisor_node(state: FinSightState):
     # The payment method is the only filter changed; the previous date,
     # category, amount and transaction-name filters remain active.
     payment_followup = re.fullmatch(
+        # Only accept a known payment method as a short follow-up.
+        # A broad alphabetic capture here previously treated complete new
+        # questions ("Find my Food transactions", "Show expenses last week")
+        # as payment-method replies and reused stale transaction filters.
         r"\s*(?:and\s+)?(?:(?:what|how)\s+about\s+)?"
-        r"(?:(?:my\s+)?transactions?\s+)?"
-        r"(?:(?:done\s+)?(?:using|with|via|paid\s+with)\s+)?"
-        r"(?:the\s+)?"
-        r"([A-Za-z][A-Za-z0-9 &_-]*?)"
+        r"(?:my\s+)?"
+        r"(?:transactions?\s+(?:(?:done\s+)?(?:using|with|via|paid\s+with)\s+))?"
+        r"(?:(?:using|with|via|paid\s+with)\s+)?"
+        r"(upi|cash|credit\s+card|debit\s+card|net\s+banking|"
+        r"internet\s+banking|card)"
         r"(?:\s+transactions?)?"
-        r"[?.!\s]*",
+        r"\s*[?.!]*\s*",
         latest_message,
         re.IGNORECASE
     )
