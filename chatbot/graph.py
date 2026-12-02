@@ -2697,14 +2697,14 @@ def detect_period_analytics_request(message):
         "average_daily_spending": r"\b(?:average\s+daily\s+spending|average\s+daily\s+expenses?|daily\s+average\s+spending|average\s+spend(?:ing)?\s+per\s+day)\b",
         "spending_days": r"\b(?:how\s+many\s+days\s+(?:did\s+i|have\s+i)\s+(?:actually\s+)?spend\s+money|days\s+(?:i\s+)?spent\s+money|active\s+spending\s+days)\b",
         "weekly_summary": r"\b(?:weekly\s+spending|weekly\s+summary|spending\s+week\s+by\s+week|break\s+down\s+my\s+spending\s+week\s+by\s+week)\b",
-        "monthly_trend": r"\bcompare\s+(?:my\s+)?spending\s+over\s+(?:the\s+)?last\s+\d{1,2}\s+months?\b",
+
         "spending_summary": r"\b(?:summary|summarise|summarize)\s+of\s+(?:my\s+)?spending\b|\b(?:give|show)\s+me\s+(?:a\s+)?(?:spending\s+)?summary\b",
         "weekly_highest": r"\b(?:which|what)\s+week\s+(?:did\s+i\s+spend\s+the\s+most|had\s+the\s+highest\s+spending|was\s+the\s+most\s+expensive)\b",
         "category_highest_percentage": r"\b(?:which|what)\s+categor(?:y|ies)\s+(?:accounts?\s+for|has|had)\s+(?:the\s+)?highest\s+percentage\b|\bhighest\s+percentage\s+of\s+(?:my\s+)?spending\b",
         "category_percentages": r"\b(?:category|categories)[\s-]+(?:wise[\s-]+)?spending\b|\bspending\s+by\s+categor(?:y|ies)\b|\bcategory\s+breakdown\b|\bcategory[\s-]+percentages\b",
         "payment_method_analysis": r"\b(?:payment\s+methods?|payment\s+method\s+analysis|spending\s+by\s+payment\s+methods?)\b",
         "top_expenses": r"\b(?:top|largest|biggest|highest)(?:\s+\d{1,2})?\s+expenses?\b|\bmost\s+expensive\s+transactions?\b",
-        "monthly_trend": r"\bmonthly\s+(?:spending\s+)?trends?\b|\bspending\s+trend\b",
+        "monthly_trend": r"\bmonthly\s+(?:spending\s+)?trends?\b|\bspending\s+trend\b|\bcompare\s+(?:my\s+)?spending\s+over\s+(?:the\s+)?last\s+\d{1,2}\s+months?\b",
         "total_spending": r"\b(?:overall\s+spending|overall\s+expenses|show\s+(?:me\s+)?(?:my\s+)?spending|show\s+(?:me\s+)?(?:my\s+)?expenses|total\s+spending|total\s+spent|total\s+expenses|how\s+much\s+(?:have|did)\s+i\s+spent|how\s+much\s+(?:have|did)\s+i\s+spend)\b",
     }
 
@@ -2717,7 +2717,14 @@ def detect_period_analytics_request(message):
         return None
 
     start, end = _resolve_analytics_period(message)
-    period_label = start.strftime("%B %Y")
+    if re.search(r"\b(?:this|current)\s+week\b|\b(?:last|previous)\s+week\b", message):
+        period_label = f"{start.strftime('%d %b %Y')} – {end.strftime('%d %b %Y')}"
+    elif re.search(r"\b(?:this year|current year|year to date|ytd)\b", message):
+        period_label = f"{start.year} (year to date)"
+    elif re.search(r"\b(?:last|previous)\s+year\b", message):
+        period_label = str(start.year)
+    else:
+        period_label = start.strftime("%B %Y")
 
     # Trends default to twelve months; explicit "last N months" uses N
     # calendar-month buckets, including the current partial month.
@@ -6238,7 +6245,7 @@ def budget_query_node(state: FinSightState):
         if query_type == "exceeded_categories":
             exceeded = [
                 item for item in category_allocations
-                if item.get("status") in {"over", "overspent"}
+                if item.get("status") == "overspent"
                 and float(item.get("budget_amount") or 0) > 0
             ]
             if exceeded:
@@ -6400,7 +6407,7 @@ def budget_query_node(state: FinSightState):
         # A month with all-zero category allocations has no configured budget.
         if budget_amount <= 0:
             response = (
-                f"**Monthly Budget – {budget_label}**\n\n
+                f"**Monthly Budget – {budget_label}**\n\n"
                 "No category budgets have been set for this month.\n\n"
                 f"- Total spending: ₹{total_spending:,.2f}\n"
                 "- Total category budget: ₹0.00\n\n"
@@ -6584,7 +6591,7 @@ def budget_query_node(state: FinSightState):
         else:
 
             response = (
-                f"**Monthly Budget – {budget_label}**\n\n
+                f"**Monthly Budget – {budget_label}**\n\n"
                 f"- Budget limit: ₹{budget_amount:,.2f}\n"
                 f"- Total spending: ₹{total_spending:,.2f}\n"
                 f"- Remaining budget: ₹{remaining_budget:,.2f}\n"
@@ -6930,6 +6937,11 @@ def transaction_query_node(state: FinSightState):
                 "upi": "UPI", "cash": "Cash", "credit card": "Credit Card",
                 "debit card": "Debit Card", "net banking": "Net Banking", "card": "Card",
             }[method]
+
+    # A threshold is not an exact-amount request; do not require both
+    # amount == 2,000 and amount > 2,000 for the same transaction.
+    if min_amount is not None or max_amount is not None:
+        amount_filter = None
 
     # Filter by an exact amount when the user supplies one.
     if amount_filter is not None:
