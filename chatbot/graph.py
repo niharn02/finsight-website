@@ -833,6 +833,58 @@ def analytics_node(state: FinSightState):
     period_label = entities.get("period_label")
 
 
+    # Return both monthly totals/category analysis and the weekly breakdown
+    # when the user asks for "monthly and weekly analysis" together.
+    if analytics_type == "monthly_weekly_summary":
+        try:
+            summary = get_spending_summary(start_date, end_date)
+            category_result = get_category_analysis(start_date, end_date)
+            weekly_result = get_weekly_spending(
+                start_date=start_date,
+                end_date=end_date
+            )
+            lines = [
+                f"**Monthly Spending Analysis — {period_label}**",
+                "",
+                f"- **Total spending:** ₹{summary['total_spending']:,.2f}",
+                f"- **Transactions:** {summary['transaction_count']}",
+                f"- **Days with spending:** {summary['spending_days']}",
+                "",
+                "**Category breakdown**",
+            ]
+            categories = category_result.get("categories", [])
+            if categories:
+                for item in categories:
+                    lines.append(
+                        f"- **{item['category_name']}:** "
+                        f"₹{item['total_spending']:,.2f} "
+                        f"({item['percentage']:.2f}%)"
+                    )
+            else:
+                lines.append("No category spending was recorded.")
+
+            lines.extend(["", f"**Weekly Spending — {period_label}**"])
+            for week in weekly_result.get("weeks", []):
+                from datetime import datetime
+                week_start = datetime.strptime(week["start_date"], "%d-%m-%Y").date()
+                week_end = datetime.strptime(week["end_date"], "%d-%m-%Y").date()
+                lines.append(
+                    f"- **{week_start.strftime('%d %b')} – "
+                    f"{week_end.strftime('%d %b')}:** "
+                    f"₹{float(week.get('total_spending') or 0):,.2f}"
+                )
+            if not weekly_result.get("weeks"):
+                lines.append("No weekly spending was recorded.")
+            response = "\\n".join(lines)
+        except Exception as error:
+            print("[MONTHLY + WEEKLY ANALYSIS ERROR]", str(error), flush=True)
+            response = "I couldn't retrieve your monthly and weekly analysis. Please try again."
+        return {
+            "response": response,
+            "messages": [AIMessage(content=response)],
+            "needs_clarification": False
+        }
+
     # Compare the previous completed week with the current week-to-date.
     if analytics_type == "weekly_comparison":
         try:
@@ -5737,6 +5789,29 @@ def supervisor_node(state: FinSightState):
     # --------------------------------------------------
     # Handle chatbot quick questions deterministically.
     # --------------------------------------------------
+
+    # Resolve current-vs-previous-month comparisons before generic summaries.
+    # This supports natural wording such as "compare my spendings for this
+    # month and the previous month", with an optional category filter.
+    if re.search(r"\\b(?:compare|comparison|versus|vs\\.?)\\b", latest_message, re.IGNORECASE):
+        relative_month_comparison = detect_relative_analytics_months(
+            latest_message,
+            is_analytics_followup=is_analytics_followup
+        )
+        if relative_month_comparison:
+            requested_category = detect_analytics_category(latest_message)
+            relative_month_comparison["category_name"] = requested_category
+            print(
+                "[DEBUG] Relative monthly comparison detected:",
+                relative_month_comparison,
+                flush=True
+            )
+            return {
+                "intent": "analytics",
+                "entities": relative_month_comparison,
+                "needs_clarification": False,
+                "response": ""
+            }
 
     # Resolve current-vs-previous-week comparisons without an LLM call.
     weekly_comparison_request = detect_week_comparison_request(latest_message)
