@@ -2483,9 +2483,11 @@ def _resolve_analytics_period(message, today=None):
 def detect_week_comparison_request(message, today=None):
     """Resolve a comparison between the current and previous calendar weeks."""
     text = str(message or "").strip().casefold()
-    if not re.search(r"\b(?:compare|comparison|versus|vs\.?)\b", text):
+    if not re.search(r"\b(?:compare|comparison|compared\s+to|versus|vs\.?)\b", text):
         return None
-    if not (re.search(r"\bthis\s+week\b", text) and re.search(r"\blast\s+week\b", text)):
+    has_current_week = bool(re.search(r"\b(?:this|current)\s+week\b", text))
+    has_previous_week = bool(re.search(r"\b(?:last|previous|prior)\s+week\b", text))
+    if not (has_current_week and has_previous_week):
         return None
     from datetime import datetime, timedelta
     from zoneinfo import ZoneInfo
@@ -2983,7 +2985,7 @@ def detect_period_analytics_request(message):
     message = str(message).strip().casefold()
 
     patterns = {
-        "average_daily_spending": r"\b(?:average\s+daily\s+spending|average\s+daily\s+expenses?|daily\s+average\s+spending|average\s+spend(?:ing)?\s+per\s+day)\b",
+        "average_daily_spending": r"\b(?:average\s+daily\s+(?:spending|expenses?|spend)|daily\s+average\s+(?:spending|expenses?|spend)|average\s+spend(?:ing)?\s+per\s+day|how\s+much\s+did\s+i\s+spend\s+(?:per|each)\s+day|what\s+was\s+my\s+daily\s+average)\b",
         "spending_days": r"\b(?:how\s+many\s+days\s+(?:did\s+i|have\s+i)\s+(?:actually\s+)?spend\s+money|days\s+(?:i\s+)?spent\s+money|active\s+spending\s+days)\b",
         # When both are requested together, return both period summaries
         # rather than allowing the first matching pattern to win.
@@ -2999,10 +3001,10 @@ def detect_period_analytics_request(message):
 
         "weekly_highest": r"\b(?:which|what)\s+week\s+(?:did\s+i\s+spend\s+the\s+most|had\s+the\s+highest\s+spending|was\s+the\s+most\s+expensive)\b",
         "category_highest_percentage": r"\b(?:which|what)\s+categor(?:y|ies)\s+(?:accounts?\s+for|has|had)\s+(?:the\s+)?highest\s+percentage\b|\bhighest\s+percentage\s+of\s+(?:my\s+)?spending\b",
-        "category_percentages": r"\b(?:category|categories)[\s-]+(?:wise[\s-]+)?spending\b|\bspending\s+by\s+categor(?:y|ies)\b|\bcategory\s+breakdown\b|\bcategory[\s-]+percentages\b",
-        "payment_method_analysis": r"\b(?:payment\s+methods?|payment\s+method\s+analysis|spending\s+by\s+payment\s+methods?)\b",
-        "top_expenses": r"\b(?:top|largest|biggest|highest)(?:\s+\d{1,2})?\s+expenses?\b|\bmost\s+expensive\s+transactions?\b",
-        "unusual_expenses": r"\b(?:unusual|abnormal|outlier|unexpected)\s+(?:expenses?|transactions?)\b|\b(?:any|are there)\s+(?:any\s+)?unusual\s+(?:expenses?|transactions?)\b",
+        "category_percentages": r"\b(?:category|categories)[\s-]+(?:wise[\s-]+)?(?:spending|expenses?)\b|\bspending\s+by\s+categor(?:y|ies)\b|\bcategory\s+breakdown\b|\bcategory[\s-]+percentages\b|\b(?:spending|expenses?)\s+(?:split|divided|broken\s+down)\s+by\s+categor(?:y|ies)\b|\bwhat\s+did\s+i\s+spend\s+on\s+each\s+categor(?:y|ies)\b",
+        "payment_method_analysis": r"\b(?:payment\s+methods?|payment\s+method\s+analysis|spending\s+by\s+payment\s+methods?|(?:spending|expenses?)\s+(?:split|divided|broken\s+down)\s+by\s+payment\s+methods?|how\s+did\s+i\s+pay|what\s+did\s+i\s+use\s+to\s+pay)\b",
+        "top_expenses": r"\b(?:top|largest|biggest|highest)(?:\s+\d{1,2})?\s+expenses?\b|\bmost\s+expensive\s+transactions?\b|\b(?:what\s+were|show\s+me|list)\s+(?:my\s+)?(?:biggest|largest|most\s+expensive)\s+(?:purchases|transactions?)\b",
+        "unusual_expenses": r"\b(?:unusual|abnormal|outlier|unexpected|unusually\s+(?:high|large|expensive))\s+(?:expenses?|transactions?|purchases)\b|\b(?:any|are there|were there|did i have)\s+(?:any\s+)?(?:unusual|abnormal|unexpected|unusually\s+(?:high|large))\s+(?:expenses?|transactions?|purchases)\b",
         "monthly_trend": r"\bmonthly\s+(?:spending\s+)?trends?\b|\bspending\s+trend\b|\bcompare\s+(?:my\s+)?spending\s+over\s+(?:the\s+)?last\s+(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\s+months?\b",
         "total_spending": r"\b(?:overall\s+spending|overall\s+expenses|show\s+(?:me\s+)?(?:my\s+)?spending|show\s+(?:me\s+)?(?:my\s+)?expenses|total\s+spending|total\s+spent|total\s+expenses|how\s+much\s+(?:have|did)\s+i\s+spent|how\s+much\s+(?:have|did)\s+i\s+spend)\b",
     }
