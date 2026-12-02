@@ -2985,6 +2985,10 @@ def detect_period_analytics_request(message):
     patterns = {
         "average_daily_spending": r"\b(?:average\s+daily\s+spending|average\s+daily\s+expenses?|daily\s+average\s+spending|average\s+spend(?:ing)?\s+per\s+day)\b",
         "spending_days": r"\b(?:how\s+many\s+days\s+(?:did\s+i|have\s+i)\s+(?:actually\s+)?spend\s+money|days\s+(?:i\s+)?spent\s+money|active\s+spending\s+days)\b",
+        # When both are requested together, return both period summaries
+        # rather than allowing the first matching pattern to win.
+        "monthly_weekly_summary": r"\bmonthly\b.*\bweekly\b|\bweekly\b.*\bmonthly\b",
+
         # Recognise requests for weekly breakdowns regardless of whether
         # the user says show, analyse, tell me, or asks what happened.
         "weekly_summary": r"\b(?:weekly\s+(?:(?:spending|expense|expenses)\s+)?(?:analysis|summary|breakdown)|weekly\s+expense\s+analysis|weekly\s+spending|spending\s+week\s+by\s+week|break\s+down\s+(?:my\s+)?spending\s+week\s+by\s+week|(?:analyse|analyze)\s+(?:my\s+)?(?:weekly\s+)?spending\s+week\s+by\s+week)\b",
@@ -2993,9 +2997,6 @@ def detect_period_analytics_request(message):
         # category breakdown; accept short forms such as "monthly analysis".
         "spending_summary": r"\b(?:monthly\s+(?:(?:spending|expense|expenses)\s+)?(?:analysis|summary|breakdown)|(?:analyse|analyze)\s+(?:my\s+)?monthly(?:\s+(?:spending|expenses))?|(?:what\s+was|what\s+is)\s+(?:my\s+)?monthly\s+(?:spending|expenses))\b|\b(?:summary|summarise|summarize)\s+of\s+(?:my\s+)?spending\b|\b(?:give|show)\s+me\s+(?:a\s+)?(?:spending\s+)?summary\b",
 
-        # When both are requested together, return both period summaries
-        # rather than allowing the first matching pattern to win.
-        "monthly_weekly_summary": r"\bmonthly\b.*\bweekly\b|\bweekly\b.*\bmonthly\b",
         "weekly_highest": r"\b(?:which|what)\s+week\s+(?:did\s+i\s+spend\s+the\s+most|had\s+the\s+highest\s+spending|was\s+the\s+most\s+expensive)\b",
         "category_highest_percentage": r"\b(?:which|what)\s+categor(?:y|ies)\s+(?:accounts?\s+for|has|had)\s+(?:the\s+)?highest\s+percentage\b|\bhighest\s+percentage\s+of\s+(?:my\s+)?spending\b",
         "category_percentages": r"\b(?:category|categories)[\s-]+(?:wise[\s-]+)?spending\b|\bspending\s+by\s+categor(?:y|ies)\b|\bcategory\s+breakdown\b|\bcategory[\s-]+percentages\b",
