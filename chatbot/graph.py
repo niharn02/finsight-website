@@ -2301,7 +2301,24 @@ def detect_simple_budget_query(message):
     ):
         return "summary"
 
-    # Detect budget utilisation questions.
+    # Identify the category with the highest percentage of its budget used.
+    highest_utilisation_pattern = re.compile(
+        r"\\b(?:"
+        r"(?:which|what)\\s+categor(?:y|ies)\\b.*"
+        r"(?:highest|maximum|max|most)\\b.*"
+        r"(?:budget\\s+)?utili[sz]ation|"
+        r"(?:which|what)\\s+categor(?:y|ies)\\b.*"
+        r"(?:uses?|used|spends?|spent)\\b.*"
+        r"(?:most|highest)\\b.*\\bbudget|"
+        r"\\b(?:highest|maximum|max)\\s+budget\\s+utili[sz]ation\\b|"
+        r"\\bmost\\s+utili[sz]ed\\s+(?:budget\\s+)?categor(?:y|ies)\\b"
+        r")",
+        re.IGNORECASE
+    )
+
+    if highest_utilisation_pattern.search(message):
+        return "highest_utilisation_category"
+
     # Detect budget utilisation questions.
     utilisation_pattern = re.compile(
         r"\b(?:"
@@ -6733,6 +6750,63 @@ def budget_query_node(state: FinSightState):
             else:
                 response = f"No categories have exceeded their budgets in {budget_label}."
             return {"response": response, "messages": [AIMessage(content=response)], "needs_clarification": False}
+
+        # Find the category with the highest percentage of its own budget used.
+        # Categories without a positive allocation are excluded because their
+        # utilisation percentage is undefined rather than zero.
+        if query_type == "highest_utilisation_category":
+            allocated = [
+                item for item in category_allocations
+                if float(item.get("budget_amount") or 0) > 0
+                and item.get("utilisation_percentage") is not None
+            ]
+
+            if not allocated:
+                response = (
+                    f"No category budgets have been set for {budget_label}, "
+                    "so budget utilisation cannot be ranked."
+                )
+            else:
+                # Rank by utilisation percentage, not by absolute spending.
+                highest_value = max(
+                    float(item["utilisation_percentage"])
+                    for item in allocated
+                )
+                leaders = [
+                    item for item in allocated
+                    if abs(float(item["utilisation_percentage"]) - highest_value) < 0.005
+                ]
+
+                if len(leaders) == 1:
+                    selected = leaders[0]
+                    response = (
+                        f"**{selected['category_name']}** has the highest "
+                        f"budget utilisation in {budget_label} "
+                        f"at **{highest_value:.1f}%**.\\n\\n"
+                        f"- Spent: ₹{float(selected['total_spending']):,.2f}\\n"
+                        f"- Category budget: ₹{float(selected['budget_amount']):,.2f}\\n"
+                        f"- Remaining: ₹{float(selected['remaining_budget']):,.2f}"
+                    )
+                else:
+                    # Report all tied categories rather than choosing arbitrarily.
+                    lines = [
+                        f"**Highest Budget Utilisation — {budget_label}**",
+                        "",
+                        f"{highest_value:.1f}% (tie):"
+                    ]
+                    for item in leaders:
+                        lines.append(
+                            f"- **{item['category_name']}** — "
+                            f"₹{float(item['total_spending']):,.2f} spent "
+                            f"of ₹{float(item['budget_amount']):,.2f}"
+                        )
+                    response = "\\n".join(lines)
+
+            return {
+                "response": response,
+                "messages": [AIMessage(content=response)],
+                "needs_clarification": False
+            }
 
         # Find the category nearest its limit, excluding categories already
         # over budget unless every configured category has reached its limit.
