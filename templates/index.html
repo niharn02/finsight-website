@@ -1673,10 +1673,11 @@ function globalPeriod(){
 }
 const AN_HIST_BUDGETS={};
 async function loadHistoricalTrendBudgets(){
- // Fetch each month independently so the trend never reuses the selected month's budget.
+ // Cache each month's budget total so changing the global period only fetches missing months.
  const end=globalPeriod().to,parts=end.split('-'),ey=Number(parts[0]),em=Number(parts[1])-1;
  const months=[];for(let i=0;i<12;i++){const d=new Date(ey,em-i,1);months.push(`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`)}
- await Promise.all(months.map(async key=>{
+ const missing=months.filter(key=>!Number.isFinite(AN_HIST_BUDGETS[key]));
+ await Promise.all(missing.map(async key=>{
   const [y,m]=key.split('-'),period=`${m}-${y}`;
   try{const res=await fetch(`/api/budgets/categories?month=${encodeURIComponent(period)}`),data=await res.json();if(!res.ok)throw new Error(data.message||'Budget fetch failed');
    AN_HIST_BUDGETS[key]=(data.data?.categories||[]).reduce((sum,b)=>sum+(Number(b.budget_amount)||0),0);
@@ -1885,7 +1886,10 @@ async function syncTopFilterToAnalyticsRange(){
  const sameMonth=fd.getFullYear()===td.getFullYear()&&fd.getMonth()===td.getMonth();
  const yr=td.getFullYear();$('#mf-y').value=String(yr);$('#mf-m').value=sameMonth?String(td.getMonth()):'-1';MFm=sameMonth?td.getMonth():-1;
  txPage=0;txAll=false;
- try{await loadDatabaseData();await loadBudgetAllocations()}catch(error){toast(error.message||'Unable to load period data.','top')}
+ const monthControl=$('#mf-m'),yearControl=$('#mf-y');
+ monthControl.disabled=true;yearControl.disabled=true;
+ try{await loadDatabaseData({reuseExpenses:true})}catch(error){toast(error.message||'Unable to load period data.','top')}
+ finally{monthControl.disabled=false;yearControl.disabled=false}
  renderAll();notifyPeriod();
 }
 [anFrom,anTo].forEach(i=>i.addEventListener('change',async()=>{let f=anFrom.value||DB_MIN_DATE,t=anTo.value||AN_END;if(f>t){if(i===anFrom)t=f;else f=t}f=f<DB_MIN_DATE?DB_MIN_DATE:f;t=t>AN_END?AN_END:t;anSetRange(f,t,'');await syncTopFilterToAnalyticsRange()}));
@@ -1909,7 +1913,10 @@ async function applyMonth(){MFm=+$('#mf-m').value;txPage=0;txAll=false;
  const yr=Number($('#mf-y').value)||ED.getFullYear();
  if(MFm<0){let from=`${yr}-01-01`,to=`${yr}-12-31`;if(from<DB_MIN_DATE)from=DB_MIN_DATE;if(to>AN_END)to=AN_END;anSetRange(from,to,'')}
  else{const mm=String(MFm+1).padStart(2,'0');let from=`${yr}-${mm}-01`,to=`${yr}-${mm}-${String(new Date(yr,MFm+1,0).getDate()).padStart(2,'0')}`;if(from<DB_MIN_DATE)from=DB_MIN_DATE;if(to>AN_END)to=AN_END;anSetRange(from,to,MFm===CURM&&yr===ED.getFullYear()?'cur':'')}
- try{await loadDatabaseData();await loadBudgetAllocations()}catch(error){toast(error.message||'Unable to load period data.','top')}
+ const monthControl=$('#mf-m'),yearControl=$('#mf-y');
+ monthControl.disabled=true;yearControl.disabled=true;
+ try{await loadDatabaseData({reuseExpenses:true})}catch(error){toast(error.message||'Unable to load period data.','top')}
+ finally{monthControl.disabled=false;yearControl.disabled=false}
  renderAll();
  notifyPeriod()}
 
@@ -2111,13 +2118,23 @@ async function loadBudgetAllocations(){
  Object.values(CATS).forEach(c=>c.limit=0);
  (payload.data?.categories||[]).forEach(b=>{if(CATS[b.category_name])CATS[b.category_name].limit=Number(b.budget_amount)||0});
 }
-async function loadDatabaseData(){
+let cachedExpenseRows=null;
+async function loadDatabaseData({reuseExpenses=false}={}){
  const selectedPeriod=`${String(DM()+1).padStart(2,'0')}-${selectedYear()}`;
- const [catResponse,expenseResponse]=await Promise.all([fetch(`/api/categories?month=${encodeURIComponent(selectedPeriod)}`),fetch('/api/expenses')]);
- const catPayload=await catResponse.json(),expensePayload=await expenseResponse.json();
+ const [catResponse,expenseResponse]=await Promise.all([
+  fetch(`/api/categories?month=${encodeURIComponent(selectedPeriod)}`),
+  reuseExpenses&&cachedExpenseRows!==null?Promise.resolve(null):fetch('/api/expenses')
+ ]);
+ const catPayload=await catResponse.json();
  if(!catResponse.ok)throw new Error(catPayload.message||'Unable to load categories.');
- if(!expenseResponse.ok)throw new Error(expensePayload.message||'Unable to load transactions.');
- const categoryRows=catPayload.categories||[],expenseRows=expensePayload.expenses||[];
+ let expenseRows=cachedExpenseRows;
+ if(expenseResponse){
+  const expensePayload=await expenseResponse.json();
+  if(!expenseResponse.ok)throw new Error(expensePayload.message||'Unable to load transactions.');
+  expenseRows=expensePayload.expenses||[];
+  cachedExpenseRows=expenseRows;
+ }
+ const categoryRows=catPayload.categories||[];
  Object.keys(CATS).forEach(k=>delete CATS[k]);Object.keys(CATEGORY_IDS).forEach(k=>delete CATEGORY_IDS[k]);
  const iconFor=name=>{const n=name.toLowerCase();return /food|restaurant|dining|grocer/.test(n)?'food':/transport|travel|fuel|vehicle/.test(n)?'car':/shop|retail/.test(n)?'bag':/health|medical|pharma/.test(n)?'heart':/utility|electric|water|internet|bill/.test(n)?'zap':/entertain|movie|music/.test(n)?'film':/home|rent|house/.test(n)?'home':'wallet'};
  const palette=['#4650e4','#1ca6d9','#24b6a1','#e69825','#9260da','#64748b','#e64a8e','#10b981','#0ea5e9','#f97316','#a855f7','#14b8a6'];
@@ -2143,8 +2160,8 @@ async function loadDatabaseData(){
  const payPanel=$('.fs-ms-p',anPayEl);if(payPanel)payPanel.innerHTML=AN_PAY.map(n=>`<label class="fs-ms-o"><input type="checkbox" value="${esc(n)}"><span>${esc(n)}</span></label>`).join('');
  const catPanel=$('.fs-ms-p',anCatEl);if(catPanel)catPanel.innerHTML=AN_CATS.map(n=>`<label class="fs-ms-o"><input type="checkbox" value="${esc(n)}"${anF.cats.has(n)?' checked':''}><span>${esc(n)}</span></label>`).join('');
  $('summary span',anPayEl).textContent='All methods';$('summary span',anCatEl).textContent='All categories';
- await loadBudgetAllocations();
- await loadHistoricalTrendBudgets();
+ // These budget requests are independent once the selected month's categories are loaded.
+ await Promise.all([loadBudgetAllocations(),loadHistoricalTrendBudgets()]);
  // Analytics initialization is isolated so a renderer failure cannot abort
  // the shared data load and leave the Budgets page blank.
  try{
