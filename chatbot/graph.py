@@ -4743,7 +4743,8 @@ def supervisor_node(state: FinSightState):
         search_text = latest_message.strip()
         search_text = re.sub(
             r"^\s*(?:please\s+)?(?:edit|update|change|delete|remove)\s+"
-            r"(?:the\s+|my\s+)?(?:transaction|expense)\s*",
+            # Articles and demonstratives do not identify a transaction.
+            r"(?:(?:the|my|a|an|this|that|one)\s+)?(?:transaction|expense)\s*",
             "",
             search_text,
             flags=re.IGNORECASE,
@@ -4793,7 +4794,8 @@ def supervisor_node(state: FinSightState):
 
         # Remove conversational filler while preserving the expense name.
         search_text = re.sub(
-            r"\b(?:from|on|dated|date|in|for|please|the|my|transaction|expense)\b",
+            # Remove generic wording, but retain actual identifying details.
+            r"\b(?:from|on|dated|date|in|for|please|the|my|a|an|this|that|one|transaction|expense)\b",
             " ",
             search_text,
             flags=re.IGNORECASE,
