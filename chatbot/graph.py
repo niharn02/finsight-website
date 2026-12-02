@@ -5420,12 +5420,13 @@ def supervisor_node(state: FinSightState):
     # answers with only a period (for example, "current month"), preserve
     # the requested rank instead of sending the reply to monthly comparison.
     period_only_match = re.fullmatch(
-        r"\s*(?:and\s+|what\s+about\s+|how\s+about\s+)?"
-        r"(this month|current month|current|this|last month|previous month|"
-        r"last|previous|january|february|march|april|may|june|july|"
-        r"august|september|sept|october|november|december|"
+        r"\s*(?:and\s+)?(?:what\s+about\s+|how\s+about\s+)?"
+        r"(today|yesterday|day before yesterday|this month|current month|"
+        r"current|this|last month|previous month|last|previous|"
+        r"january|february|march|april|may|june|july|august|"
+        r"september|sept|october|november|december|"
         r"jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec)"
-        r"(?:\s+(\d{4}))?[?.!\s]*",
+        r"(?:\s+(\d{4}))?[?.!/\s]*",
         latest_message,
         re.IGNORECASE
     )
@@ -5446,11 +5447,18 @@ def supervisor_node(state: FinSightState):
         requested_start, requested_end = _resolve_analytics_period(period_text)
 
         if active_topic == "overall_spending" or previous_analytics_type == "total_spending":
+            # A day-level follow-up must retain a day-level label;
+            # month labels are reserved for full monthly periods.
+            if requested_start == requested_end:
+                requested_period_label = requested_start.strftime("%d %B %Y")
+            else:
+                requested_period_label = requested_start.strftime("%B %Y")
+
             total_followup = {
                 "analytics_type": "total_spending",
                 "start_date": requested_start.strftime("%d-%m-%Y"),
                 "end_date": requested_end.strftime("%d-%m-%Y"),
-                "period_label": requested_start.strftime("%B %Y")
+                "period_label": requested_period_label
             }
             return {
                 "intent": "analytics",
