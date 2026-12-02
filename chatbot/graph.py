@@ -4350,6 +4350,47 @@ def supervisor_node(state: FinSightState):
     # "what about last month?" after viewing this month's transactions.
     previous_intent = state.get("intent")
     previous_entities = (state.get("entities") or {}).copy()
+    # Handle payment-method-only follow-ups such as:
+    # "What about transactions done with Credit Card?"
+    # Keep the previous date/category/amount filters and replace only
+    # the payment method explicitly requested in the latest message.
+    payment_followup = re.fullmatch(
+        r"\s*(?:(?:and|what about|how about)\s+)?"
+        r"(?:(?:my\s+)?transactions?\s+)?"
+        r"(?:(?:done\s+)?(?:using|with|via|paid\s+with)\s+)"
+        r"([A-Za-z][A-Za-z0-9 &_-]*?)"
+        r"[?.!\s]*",
+        latest_message,
+        re.IGNORECASE
+    )
+
+    if (
+        previous_intent == "transaction_query"
+        and payment_followup
+    ):
+        requested_payment_method = _extract_payment_method_filter(
+            "with " + payment_followup.group(1)
+        )
+
+        if requested_payment_method:
+            # Replace only the payment method; preserve the previous period
+            # and every other transaction filter already in conversation state.
+            previous_entities["payment_method"] = requested_payment_method
+            previous_entities.setdefault("query_type", "list")
+
+            print(
+                "[DEBUG] Transaction payment-method follow-up resolved:",
+                previous_entities,
+                flush=True
+            )
+
+            return {
+                "intent": "transaction_query",
+                "entities": previous_entities,
+                "needs_clarification": False,
+                "response": ""
+            }
+
     period_followup = re.fullmatch(
         r"\s*(?:and\s+)?(?:(?:what|how)\s+about\s+)?"
         r"(this month|last month|previous month|current month)"
