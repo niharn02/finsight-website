@@ -833,6 +833,88 @@ def analytics_node(state: FinSightState):
     period_label = entities.get("period_label")
 
 
+    # Compare the previous completed week with the current week-to-date.
+    if analytics_type == "weekly_comparison":
+        try:
+            previous = get_spending_summary(entities["first_start_date"], entities["first_end_date"])
+            current = get_spending_summary(entities["second_start_date"], entities["second_end_date"])
+            difference = current["total_spending"] - previous["total_spending"]
+            direction = "increased" if difference > 0 else "decreased" if difference < 0 else "stayed the same"
+            response = (
+                "**This Week vs Last Week**\n\n"
+                f"- **Last week ({entities['first_period_label']}):** ₹{previous['total_spending']:,.2f} ({previous['transaction_count']} transactions)\n"
+                f"- **This week ({entities['second_period_label']}):** ₹{current['total_spending']:,.2f} ({current['transaction_count']} transactions)\n\n"
+                f"Spending {direction} by **₹{abs(difference):,.2f}**."
+            )
+        except Exception as error:
+            print("[WEEKLY COMPARISON ERROR]", str(error), flush=True)
+            response = "I couldn't compare this week with last week. Please try again."
+        return {"response": response, "messages": [AIMessage(content=response)], "needs_clarification": False}
+
+    # Provide a single-period summary with category breakdown.
+    if analytics_type == "spending_summary":
+        try:
+            summary = get_spending_summary(start_date, end_date)
+            category_result = get_category_analysis(start_date, end_date)
+            lines = [
+                f"**Spending Summary — {period_label}**", "",
+                f"- **Total spending:** ₹{summary['total_spending']:,.2f}",
+                f"- **Transactions:** {summary['transaction_count']}",
+                f"- **Days with spending:** {summary['spending_days']}",
+            ]
+            if category_result.get("categories"):
+                lines.extend(["", "**Category breakdown**"])
+                for item in category_result["categories"]:
+                    lines.append(f"- **{item['category_name']}**: ₹{item['total_spending']:,.2f} ({item['percentage']:.2f}%)")
+            else:
+                lines.extend(["", "No expenses were recorded during this period."])
+            response = "\n".join(lines)
+        except Exception as error:
+            print("[SPENDING SUMMARY ERROR]", str(error), flush=True)
+            response = "I couldn't retrieve your spending summary. Please try again."
+        return {"response": response, "messages": [AIMessage(content=response)], "needs_clarification": False}
+
+    # Calculate one category's share of total spending.
+    if analytics_type == "category_share":
+        try:
+            result = get_category_analysis(start_date, end_date)
+            selected = next(
+                (item for item in result.get("categories", [])
+                 if str(item.get("category_name", "")).casefold()
+                 == str(entities.get("category_name", "")).casefold()),
+                None,
+            )
+            if selected:
+                response = (
+                    f"**{selected['category_name']}** accounted for **{selected['percentage']:.2f}%** "
+                    f"of your spending in {period_label} (₹{selected['total_spending']:,.2f} "
+                    f"out of ₹{result['total_spending']:,.2f})."
+                )
+            else:
+                response = f"No {entities.get('category_name', 'matching category')} spending was recorded in {period_label}."
+        except Exception as error:
+            print("[CATEGORY SHARE ERROR]", str(error), flush=True)
+            response = "I couldn't calculate that category's share of spending. Please try again."
+        return {"response": response, "messages": [AIMessage(content=response)], "needs_clarification": False}
+
+    # Identify the highest-spending month in the requested year-to-date.
+    if analytics_type == "highest_spending_month":
+        try:
+            result = get_monthly_spending_trend(start_date, end_date)
+            months = result.get("months", [])
+            if months:
+                highest = max(months, key=lambda item: float(item.get("total_spending") or 0))
+                response = (
+                    f"Your highest-spending month in {period_label} was **{highest['month']}**, "
+                    f"with **₹{float(highest['total_spending']):,.2f}** spent."
+                )
+            else:
+                response = f"No spending was recorded in {period_label}."
+        except Exception as error:
+            print("[HIGHEST SPENDING MONTH ERROR]", str(error), flush=True)
+            response = "I couldn't identify your highest-spending month. Please try again."
+        return {"response": response, "messages": [AIMessage(content=response)], "needs_clarification": False}
+
     # --------------------------------------------------
     # Reusable analytics outputs added in Step 3.
     # --------------------------------------------------
@@ -6077,6 +6159,56 @@ def budget_query_node(state: FinSightState):
         budget_amount = float(overview_result["total_budget"])
         category_allocations = overview_result.get("categories", [])
 
+        # Format the requested month as a readable month and year.
+        budget_label = datetime.strptime(budget_month, "%m-%Y").strftime("%B %Y")
+
+        # List categories whose spending has reached or exceeded their budgets.
+        if query_type == "exceeded_categories":
+            exceeded = [
+                item for item in category_allocations
+                if item.get("status") in {"over", "overspent"}
+                and float(item.get("budget_amount") or 0) > 0
+            ]
+            if exceeded:
+                lines = [f"**Categories Over Budget — {budget_label}**", ""]
+                for item in exceeded:
+                    lines.append(
+                        f"- **{item['category_name']}**: ₹{float(item['total_spending']):,.2f} "
+                        f"spent against ₹{float(item['budget_amount']):,.2f} "
+                        f"({float(item.get('utilisation_percentage') or 0):.1f}%)"
+                    )
+                response = "\n".join(lines)
+            else:
+                response = f"No categories have exceeded their budgets in {budget_label}."
+            return {"response": response, "messages": [AIMessage(content=response)], "needs_clarification": False}
+
+        # Find the category nearest its limit, excluding categories already
+        # over budget unless every configured category has reached its limit.
+        if query_type == "closest_category":
+            allocated = [item for item in category_allocations if float(item.get("budget_amount") or 0) > 0]
+            if not allocated:
+                response = f"No category budgets have been set for {budget_label}."
+            else:
+                below_limit = [
+                    item for item in allocated
+                    if float(item.get("total_spending") or 0) < float(item.get("budget_amount") or 0)
+                ]
+                selected = max(
+                    below_limit or allocated,
+                    key=lambda item: float(item.get("utilisation_percentage") or 0),
+                )
+                utilisation_value = float(selected.get("utilisation_percentage") or 0)
+                remaining_value = float(selected.get("remaining_budget") or 0)
+                status_text = "closest to its limit" if below_limit else "already at or over its limit"
+                response = (
+                    f"**{selected['category_name']}** is {status_text} in {budget_label}.\n\n"
+                    f"- Spent: ₹{float(selected['total_spending']):,.2f}\n"
+                    f"- Budget: ₹{float(selected['budget_amount']):,.2f}\n"
+                    f"- Utilisation: {utilisation_value:.1f}%\n"
+                    f"- Remaining: ₹{remaining_value:,.2f}"
+                )
+            return {"response": response, "messages": [AIMessage(content=response)], "needs_clarification": False}
+
         # --------------------------------------------------
         # Category-specific budget status.
         # --------------------------------------------------
@@ -6196,7 +6328,7 @@ def budget_query_node(state: FinSightState):
         # A month with all-zero category allocations has no configured budget.
         if budget_amount <= 0:
             response = (
-                f"**Monthly Budget – {budget_month}**\n\n"
+                f"**Monthly Budget – {budget_label}**\n\n
                 "No category budgets have been set for this month.\n\n"
                 f"- Total spending: ₹{total_spending:,.2f}\n"
                 "- Total category budget: ₹0.00\n\n"
@@ -6225,6 +6357,7 @@ def budget_query_node(state: FinSightState):
         if query_type == "utilisation":
 
             response = (
+                f"**Budget Utilisation — {budget_label}**\n\n"
                 f"You have used **{utilisation:.1f}%** "
                 f"of your ₹{budget_amount:,.2f} monthly budget.\n\n"
                 f"- Total spending: ₹{total_spending:,.2f}\n"
@@ -6379,7 +6512,7 @@ def budget_query_node(state: FinSightState):
         else:
 
             response = (
-                f"**Monthly Budget – {budget_month}**\n\n"
+                f"**Monthly Budget – {budget_label}**\n\n
                 f"- Budget limit: ₹{budget_amount:,.2f}\n"
                 f"- Total spending: ₹{total_spending:,.2f}\n"
                 f"- Remaining budget: ₹{remaining_budget:,.2f}\n"
