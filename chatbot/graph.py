@@ -2622,6 +2622,29 @@ def _resolve_analytics_period(message, today=None):
             raise ValueError("The start date must not be after the end date.")
         return start, end
 
+    # Resolve a single explicit date before falling back to a whole month.
+    # Supports "15 November 2026" and "15-11-2026".
+    single_named_date = re.search(
+        rf"\b(\d{{1,2}})\s+({month_pattern})(?:\s+(\d{{4}}))?\b",
+        text,
+        re.IGNORECASE,
+    )
+    single_numeric_date = re.search(
+        r"(?<!\d)(\d{1,2})[-/](\d{1,2})[-/](\d{4})(?!\d)",
+        text,
+    )
+
+    if single_named_date:
+        day, month_name, year_text = single_named_date.groups()
+        year = int(year_text or today.year)
+        selected_date = date(year, month_names[month_name.casefold()], int(day))
+        return selected_date, selected_date
+
+    if single_numeric_date:
+        day, month, year = map(int, single_numeric_date.groups())
+        selected_date = date(year, month, day)
+        return selected_date, selected_date
+
     # Resolve named months, relative months, and current month.
     month_start = today.replace(day=1)
     month_match = re.search(
@@ -3245,7 +3268,20 @@ def detect_period_analytics_request(message):
         return None
 
     start, end = _resolve_analytics_period(message)
-    if re.search(r"\b(?:this|current)\s+week\b|\b(?:last|previous)\s+week\b", message):
+    if start == end:
+        # A specific date should be displayed as a date, not its whole month.
+        period_label = start.strftime("%d %B %Y")
+    elif re.search(
+        rf"\b(?:between|from)\s+\d{{1,2}}\s+(?:{month_pattern})"
+        rf"|\b(?:between|from)\s+\d{{1,2}}[-/]\d{{1,2}}[-/]\d{{4}}",
+        message,
+        re.IGNORECASE,
+    ):
+        # Preserve the exact boundaries of a user-requested custom range.
+        period_label = (
+            f"{start.strftime('%d %b %Y')} – {end.strftime('%d %b %Y')}"
+        )
+    elif re.search(r"\b(?:this|current)\s+week\b|\b(?:last|previous)\s+week\b", message):
         period_label = f"{start.strftime('%d %b %Y')} – {end.strftime('%d %b %Y')}"
     elif re.search(r"\b(?:this year|current year|year to date|ytd)\b", message):
         period_label = f"{start.year} (year to date)"
