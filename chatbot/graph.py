@@ -68,6 +68,7 @@ from analytics import (
     get_monthly_spending_trend,
 )
 
+import json
 import math
 import re
 
@@ -2015,20 +2016,6 @@ def detect_simple_budget_query(message):
     # Normalise the message for consistent matching.
     message = str(message).strip().lower()
 
-    # Leave requests involving specific or relative months to Groq.
-    month_pattern = re.compile(
-        r"\b(?:"
-        r"january|february|march|april|may|june|"
-        r"july|august|september|october|november|december|"
-        r"\d{1,2}[-/]\d{4}|"
-        r"this month|last month|previous month|next month"
-        r")\b",
-        re.IGNORECASE
-    )
-
-    if month_pattern.search(message):
-        return None
-
     # Detect daily spending guidance requests.
     daily_pattern = re.compile(
         r"\b(?:"
@@ -2043,6 +2030,32 @@ def detect_simple_budget_query(message):
     if daily_pattern.search(message):
         return "daily_guidance"
 
+    # Detect categories whose allocations have already been exceeded.
+    if re.search(
+        r"\b(?:which|what)\s+categor(?:y|ies)\b.*\b(?:exceeded|over\s+budget|overspent)\b"
+        r"|\b(?:categories|budgets)\s+(?:that\s+)?(?:have\s+)?(?:exceeded|overspent)\b",
+        message,
+    ):
+        return "exceeded_categories"
+
+    # Identify the allocated category nearest to its spending limit.
+    if re.search(
+        r"\b(?:which|what)\s+categor(?:y|ies)\b.*\b(?:closest|nearest)\b.*\b(?:exceed|over)\b"
+        r"|\bclosest\s+to\s+(?:exceeding|the\s+limit)",
+        message,
+    ):
+        return "closest_category"
+
+    # A direct over-budget question is a deterministic monthly summary.
+    if re.search(
+        r"\b(?:am\s+i|are\s+we)\s+(?:over|above)\s+(?:my\s+)?budget\b"
+        r"|\bhas\s+my\s+spending\s+exceeded\s+(?:my\s+)?budget\b"
+        r"|\bover\s+budget\s+(?:this|current|last)\s+month\b",
+        message,
+    ):
+        return "summary"
+
+    # Detect budget utilisation questions.
     # Detect budget utilisation questions.
     utilisation_pattern = re.compile(
         r"\b(?:"
@@ -2085,8 +2098,11 @@ def detect_simple_budget_query(message):
 
 
 def detect_week_period_comparison_request(message):
-    """Detect comparisons between the first and second seven-day blocks of a month."""
+    """Detect current-vs-previous-week and first-vs-second-week comparisons."""
     text = str(message).strip().casefold()
+    current_week_comparison = detect_week_comparison_request(text)
+    if current_week_comparison:
+        return current_week_comparison
     if not re.search(r"\bcompare\b|\bcomparison\b", text):
         return None
     if not re.search(r"\bfirst\s+and\s+second\s+weeks?\b", text):
@@ -2121,6 +2137,25 @@ def _resolve_analytics_period(message, today=None):
 
     text = str(message).strip().casefold()
     today = today or datetime.now(ZoneInfo("Asia/Kolkata")).date()
+
+    # Resolve weeks and years before named-month parsing.
+    current_week_start = today - timedelta(days=today.weekday())
+    if re.search(r"\b(?:last|previous)\s+week\b", text):
+        return current_week_start - timedelta(days=7), current_week_start - timedelta(days=1)
+    if re.search(r"\b(?:this|current)\s+week\b", text):
+        return current_week_start, today
+    if re.search(r"\b(?:this year|current year|year to date|ytd)\b", text):
+        return date(today.year, 1, 1), today
+    if re.search(r"\b(?:last|previous)\s+year\b", text):
+        return date(today.year - 1, 1, 1), date(today.year - 1, 12, 31)
+
+    # Last N months includes the current partial month as one calendar bucket.
+    rolling_months = re.search(r"\blast\s+(\d{1,2})\s+months?\b", text)
+    if rolling_months:
+        count = max(1, min(int(rolling_months.group(1)), 24))
+        month_index = today.year * 12 + today.month - 1 - (count - 1)
+        year, month_zero_based = divmod(month_index, 12)
+        return date(year, month_zero_based + 1, 1), today
 
     # First handle explicit day-month-year ranges so they are not
     # accidentally widened to the whole calendar month.
@@ -2188,6 +2223,219 @@ def _resolve_analytics_period(message, today=None):
     return start, end
 
 
+
+
+
+
+def detect_week_comparison_request(message, today=None):
+    """Resolve a comparison between the current and previous calendar weeks."""
+    text = str(message or "").strip().casefold()
+    if not re.search(r"\b(?:compare|comparison|versus|vs\.?)\b", text):
+        return None
+    if not (re.search(r"\bthis\s+week\b", text) and re.search(r"\blast\s+week\b", text)):
+        return None
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    today = today or datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    this_start = today - timedelta(days=today.weekday())
+    last_start = this_start - timedelta(days=7)
+    last_end = this_start - timedelta(days=1)
+    return {
+        "analytics_type": "weekly_comparison",
+        "first_start_date": last_start.strftime("%d-%m-%Y"),
+        "first_end_date": last_end.strftime("%d-%m-%Y"),
+        "first_period_label": f"{last_start.strftime('%d %b')} – {last_end.strftime('%d %b %Y')}",
+        "second_start_date": this_start.strftime("%d-%m-%Y"),
+        "second_end_date": today.strftime("%d-%m-%Y"),
+        "second_period_label": f"{this_start.strftime('%d %b')} – {today.strftime('%d %b %Y')}",
+    }
+
+
+def detect_highest_spending_month_request(message, today=None):
+    """Detect the highest-spending month in the current year-to-date."""
+    text = str(message or "").strip().casefold()
+    if not re.search(
+        r"\b(?:highest|top|most expensive|biggest)\s+spending\s+months?\b"
+        r"|\bwhich month\b.*\b(?:spent the most|highest spending)\b",
+        text,
+    ):
+        return None
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    today = today or datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    return {
+        "analytics_type": "highest_spending_month",
+        "start_date": today.replace(month=1, day=1).strftime("%d-%m-%Y"),
+        "end_date": today.strftime("%d-%m-%Y"),
+        "period_label": str(today.year),
+    }
+
+
+def detect_category_share_request(message, today=None):
+    """Detect the percentage share for one category using the user's category list."""
+    text = str(message or "").strip()
+    if not re.search(r"\b(?:percentage|percent|share)\b", text, re.IGNORECASE):
+        return None
+    if not re.search(r"\b(?:spending|spent|expenses?)\b", text, re.IGNORECASE):
+        return None
+    try:
+        categories = get_categories()
+    except Exception:
+        return None
+    matches = [
+        str(item.get("category_name") or "")
+        for item in categories
+        if item.get("category_name") and re.search(
+            r"(?<![A-Za-z0-9_])" + re.escape(str(item["category_name"])) + r"(?![A-Za-z0-9_])",
+            text, re.IGNORECASE
+        )
+    ]
+    if not matches:
+        return None
+    category_name = max(matches, key=len)
+    start, end = _resolve_analytics_period(text, today=today)
+    return {
+        "analytics_type": "category_share",
+        "category_name": category_name,
+        "start_date": start.strftime("%d-%m-%Y"),
+        "end_date": end.strftime("%d-%m-%Y"),
+        "period_label": start.strftime("%B %Y") if (start.year, start.month) == (end.year, end.month)
+                        else f"{start.strftime('%d %b %Y')} – {end.strftime('%d %b %Y')}",
+    }
+
+
+def detect_transaction_filter_request(message, today=None):
+    """Parse common transaction payment and amount filters without LLM inference."""
+    text = str(message or "").strip()
+    if not re.search(r"\b(?:show|find|list|display|get)\b", text, re.IGNORECASE):
+        return None
+    if not re.search(r"\b(?:transactions?|expenses?)\b", text, re.IGNORECASE):
+        return None
+    entities = {"query_type": "list", "period": "all"}
+    lowered = text.casefold()
+    payment_match = re.search(
+        r"\b(?:using|via|paid\s+with|payment\s+method)\s+"
+        r"(upi|cash|credit\s+card|debit\s+card|net\s+banking|card)\b",
+        lowered,
+    )
+    if payment_match:
+        method = payment_match.group(1)
+        entities["payment_method"] = {
+            "upi": "UPI", "cash": "Cash", "credit card": "Credit Card",
+            "debit card": "Debit Card", "net banking": "Net Banking", "card": "Card",
+        }[method]
+    threshold_match = re.search(
+        r"\b(above|over|greater\s+than|more\s+than|at\s+least|below|under|less\s+than|at\s+most)\s+"
+        r"(?:₹|rs\.?\s*)?([\d,]+(?:\.\d{1,2})?)",
+        lowered,
+    )
+    if threshold_match:
+        comparator = threshold_match.group(1)
+        amount = float(threshold_match.group(2).replace(",", ""))
+        if comparator in ("above", "over", "greater than", "more than", "at least"):
+            entities["min_amount"] = amount
+            entities["amount_min_exclusive"] = comparator != "at least"
+        else:
+            entities["max_amount"] = amount
+            entities["amount_max_exclusive"] = comparator not in ("at most",)
+    if not any(key in entities for key in ("payment_method", "min_amount", "max_amount")):
+        return None
+    start, end = _resolve_analytics_period(text, today=today)
+    entities["start_date"] = start.strftime("%d-%m-%Y")
+    entities["end_date"] = end.strftime("%d-%m-%Y")
+    entities["period_label"] = start.strftime("%B %Y") if (start.year, start.month) == (end.year, end.month) else f"{start.strftime('%d %b %Y')} – {end.strftime('%d %b %Y')}"
+    return entities
+
+
+def _parse_add_expense_details(message, existing=None):
+    """Extract an expense request or its short date/payment clarification."""
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    entities = dict(existing or {})
+    text = str(message or "").strip()
+    lowered = text.casefold()
+    today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    if re.search(r"\btoday\b", lowered):
+        entities["expense_date"] = today.strftime("%d-%m-%Y")
+    elif re.search(r"\bday\s+before\s+yesterday\b", lowered):
+        entities["expense_date"] = (today - timedelta(days=2)).strftime("%d-%m-%Y")
+    elif re.search(r"\byesterday\b", lowered):
+        entities["expense_date"] = (today - timedelta(days=1)).strftime("%d-%m-%Y")
+    else:
+        date_match = re.search(r"\b(\d{1,2})[-/](\d{1,2})[-/](\d{4})\b", text)
+        if date_match:
+            day, month, year = map(int, date_match.groups())
+            entities["expense_date"] = datetime(year, month, day).strftime("%d-%m-%Y")
+    payment_match = re.search(
+        r"\b(upi|credit\s+card|debit\s+card|net\s+banking|cash|card)\b", lowered
+    )
+    if payment_match:
+        raw_method = payment_match.group(1)
+        entities["payment_method"] = {
+            "upi": "UPI", "credit card": "Credit Card", "debit card": "Debit Card",
+            "net banking": "Net Banking", "cash": "Cash", "card": "Card",
+        }[raw_method]
+    if re.search(r"\b(?:add|record|log|save)\b", lowered):
+        amount_match = re.search(r"(?:₹|rs\.?\s*)?([\d][\d,]*(?:\.\d{1,2})?)", text, re.IGNORECASE)
+        try:
+            categories = get_categories()
+        except Exception:
+            categories = []
+        category_matches = [
+            str(item.get("category_name") or "")
+            for item in categories
+            if item.get("category_name") and re.search(
+                r"(?<![A-Za-z0-9_])" + re.escape(str(item["category_name"])) + r"(?![A-Za-z0-9_])",
+                text, re.IGNORECASE
+            )
+        ]
+        if amount_match and category_matches:
+            category_name = max(category_matches, key=len)
+            entities["amount"] = float(amount_match.group(1).replace(",", ""))
+            entities["category"] = category_name
+            remainder = text[amount_match.end():]
+            category_position = re.search(
+                r"\b(?:under|in|category)\s+" + re.escape(category_name) + r"\b",
+                remainder, re.IGNORECASE
+            )
+            if category_position:
+                expense_name = remainder[:category_position.start()]
+                expense_name = re.sub(r"^\s*(?:for|on|a|an|the)\s+", "", expense_name, flags=re.IGNORECASE)
+                expense_name = re.sub(
+                    r"\b(?:today|yesterday|tomorrow|\d{1,2}[-/]\d{1,2}[-/]\d{4})\b",
+                    "", expense_name, flags=re.IGNORECASE
+                ).strip(" .,:;-")
+                if expense_name:
+                    entities["expense_name"] = normalize_expense_name(expense_name)
+    return entities
+
+
+def _missing_expense_fields(entities):
+    """Return the required expense details still missing before proposal."""
+    required = {
+        "expense_name": "expense name", "amount": "amount", "category": "category",
+        "expense_date": "date", "payment_method": "payment method",
+    }
+    return [
+        label for key, label in required.items()
+        if entities.get(key) is None or (isinstance(entities.get(key), str) and not entities[key].strip())
+    ]
+
+
+def _parse_supervisor_result(model, conversation):
+    """Parse a JSON response locally instead of invoking Groq's synthetic json tool."""
+    raw_response = model.invoke(conversation)
+    content = raw_response.content
+    if isinstance(content, list):
+        content = "\n".join(
+            str(block.get("text", "")) if isinstance(block, dict) else str(block)
+            for block in content
+        )
+    content = str(content or "").strip()
+    start, end = content.find("{"), content.rfind("}")
+    if start < 0 or end <= start:
+        raise ValueError("The supervisor did not return a JSON object.")
+    return IntentResult.model_validate(json.loads(content[start:end + 1]))
 
 
 def resolve_analytics_limit_followup(message, previous_intent, previous_entities):
@@ -2367,6 +2615,8 @@ def detect_period_analytics_request(message):
         "average_daily_spending": r"\b(?:average\s+daily\s+spending|average\s+daily\s+expenses?|daily\s+average\s+spending|average\s+spend(?:ing)?\s+per\s+day)\b",
         "spending_days": r"\b(?:how\s+many\s+days\s+(?:did\s+i|have\s+i)\s+(?:actually\s+)?spend\s+money|days\s+(?:i\s+)?spent\s+money|active\s+spending\s+days)\b",
         "weekly_summary": r"\b(?:weekly\s+spending|weekly\s+summary|spending\s+week\s+by\s+week|break\s+down\s+my\s+spending\s+week\s+by\s+week)\b",
+        "monthly_trend": r"\bcompare\s+(?:my\s+)?spending\s+over\s+(?:the\s+)?last\s+\d{1,2}\s+months?\b",
+        "spending_summary": r"\b(?:summary|summarise|summarize)\s+of\s+(?:my\s+)?spending\b|\b(?:give|show)\s+me\s+(?:a\s+)?(?:spending\s+)?summary\b",
         "weekly_highest": r"\b(?:which|what)\s+week\s+(?:did\s+i\s+spend\s+the\s+most|had\s+the\s+highest\s+spending|was\s+the\s+most\s+expensive)\b",
         "category_highest_percentage": r"\b(?:which|what)\s+categor(?:y|ies)\s+(?:accounts?\s+for|has|had)\s+(?:the\s+)?highest\s+percentage\b|\bhighest\s+percentage\s+of\s+(?:my\s+)?spending\b",
         "category_percentages": r"\b(?:category|categories)[\s-]+(?:wise[\s-]+)?spending\b|\bspending\s+by\s+categor(?:y|ies)\b|\bcategory\s+breakdown\b|\bcategory[\s-]+percentages\b",
@@ -2387,13 +2637,14 @@ def detect_period_analytics_request(message):
     start, end = _resolve_analytics_period(message)
     period_label = start.strftime("%B %Y")
 
-    # Trend requests span the latest twelve months, ending today.
+    # Trends default to twelve months; explicit "last N months" uses N
+    # calendar-month buckets, including the current partial month.
     if analytics_type == "monthly_trend":
-        from datetime import timedelta
-        month_index = end.year * 12 + end.month - 1 - 11
-        year, month_index = divmod(month_index, 12)
-        start = start.replace(year=year, month=month_index + 1, day=1)
-        end = _resolve_analytics_period("this month")[1]
+        if not re.search(r"\blast\s+\d{1,2}\s+months?\b", message):
+            month_index = end.year * 12 + end.month - 1 - 11
+            year, month_index = divmod(month_index, 12)
+            start = start.replace(year=year, month=month_index + 1, day=1)
+            end = _resolve_analytics_period("this month")[1]
         period_label = f"{start.strftime('%B %Y')} – {end.strftime('%B %Y')}"
 
     request = {
