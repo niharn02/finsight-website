@@ -3126,7 +3126,7 @@ def detect_category_rank_request(message):
     # using the phrase "highest spending category".
     natural_rank_pattern = re.compile(
         r"\b(?:which|what)\s+categor(?:y|ies)\b.*"
-        r"\b(?:did\s+i\s+spend\s+the\s+most\s+on|"
+        r"\b(?:did\s+i\s+spend\s+the\s+most(?:\s+money)?(?:\s+(?:on|in))?|"
         r"contributed\s+the\s+most|had\s+the\s+most\s+spending|"
         r"accounts?\s+for\s+the\s+most|"
         r"has?\s+the\s+largest\s+share|"
