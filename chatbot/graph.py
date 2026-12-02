@@ -6769,6 +6769,9 @@ def transaction_query_node(state: FinSightState):
         entities.get("expense_name"),
         entities.get("merchant"),
         entities.get("amount_filter") is not None,
+        entities.get("min_amount") is not None,
+        entities.get("max_amount") is not None,
+        entities.get("payment_method"),
         entities.get("start_date"),
         entities.get("end_date"),
         entities.get("month_year")
@@ -6892,6 +6895,42 @@ def transaction_query_node(state: FinSightState):
 
         expenses = filtered_expenses
 
+    # Parse and apply amount thresholds such as "above ₹2,000".
+    min_amount = entities.get("min_amount")
+    max_amount = entities.get("max_amount")
+    min_exclusive = bool(entities.get("amount_min_exclusive", True))
+    max_exclusive = bool(entities.get("amount_max_exclusive", True))
+    if min_amount is None:
+        match = re.search(
+            r"\b(?:above|over|greater\s+than|more\s+than|at\s+least)\s+(?:₹|rs\.?\s*)?([\d,]+(?:\.\d{1,2})?)",
+            latest_user_text, re.IGNORECASE
+        )
+        if match:
+            min_amount = float(match.group(1).replace(",", ""))
+            min_exclusive = not bool(re.search(r"\bat\s+least\b", match.group(0), re.IGNORECASE))
+    if max_amount is None:
+        match = re.search(
+            r"\b(?:below|under|less\s+than|at\s+most)\s+(?:₹|rs\.?\s*)?([\d,]+(?:\.\d{1,2})?)",
+            latest_user_text, re.IGNORECASE
+        )
+        if match:
+            max_amount = float(match.group(1).replace(",", ""))
+            max_exclusive = not bool(re.search(r"\bat\s+most\b", match.group(0), re.IGNORECASE))
+
+    # Parse the payment method directly if the supervisor omitted it.
+    payment_method_filter = entities.get("payment_method")
+    if not payment_method_filter:
+        match = re.search(
+            r"\b(?:using|via|paid\s+with|payment\s+method)\s+(upi|cash|credit\s+card|debit\s+card|net\s+banking|card)\b",
+            latest_user_text, re.IGNORECASE
+        )
+        if match:
+            method = match.group(1).casefold()
+            payment_method_filter = {
+                "upi": "UPI", "cash": "Cash", "credit card": "Credit Card",
+                "debit card": "Debit Card", "net banking": "Net Banking", "card": "Card",
+            }[method]
+
     # Filter by an exact amount when the user supplies one.
     if amount_filter is not None:
         try:
@@ -6922,6 +6961,27 @@ def transaction_query_node(state: FinSightState):
             len(expenses),
             flush=True
         )
+
+    if min_amount is not None:
+        threshold = float(min_amount)
+        expenses = [
+            item for item in expenses
+            if (float(item.get("amount", 0) or 0) > threshold if min_exclusive
+                else float(item.get("amount", 0) or 0) >= threshold)
+        ]
+    if max_amount is not None:
+        threshold = float(max_amount)
+        expenses = [
+            item for item in expenses
+            if (float(item.get("amount", 0) or 0) < threshold if max_exclusive
+                else float(item.get("amount", 0) or 0) <= threshold)
+        ]
+    if payment_method_filter:
+        payment_term = str(payment_method_filter).strip().casefold()
+        expenses = [
+            item for item in expenses
+            if str(item.get("payment_method") or "").strip().casefold() == payment_term
+        ]
 
     # --------------------------------------------------
     # Filter transactions by the supplied expense name.
