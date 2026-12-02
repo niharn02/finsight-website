@@ -6493,6 +6493,72 @@ def supervisor_node(state: FinSightState):
         }
 
     # --------------------------------------------------
+    # Continue transaction filters when the user supplies only a period.
+    # --------------------------------------------------
+    previous_transaction_entities = state.get("entities") or {}
+    period_only_transaction_reply = re.fullmatch(
+        r"\s*(?:and\s+|what\s+about\s+|how\s+about\s+)?"
+        r"(?:this|current|last|previous)\s+(?:month|week)\s*[?.!]*\s*",
+        latest_message,
+        re.IGNORECASE,
+    )
+    if (
+        period_only_transaction_reply
+        and state.get("intent") == "transaction_query"
+        and previous_transaction_entities
+    ):
+        # Preserve merchant, category, amount and payment filters while
+        # replacing only the requested date period.
+        followup_start, followup_end = _resolve_analytics_period(latest_message)
+        continued_transaction_entities = dict(previous_transaction_entities)
+        continued_transaction_entities.update({
+            "period": "all",
+            "start_date": followup_start.strftime("%d-%m-%Y"),
+            "end_date": followup_end.strftime("%d-%m-%Y"),
+            "period_label": (
+                followup_start.strftime("%B %Y")
+                if (followup_start.year, followup_start.month)
+                == (followup_end.year, followup_end.month)
+                else f"{followup_start.strftime('%d %b %Y')} – {followup_end.strftime('%d %b %Y')}"
+            ),
+        })
+        return {
+            "intent": "transaction_query",
+            "entities": continued_transaction_entities,
+            "needs_clarification": False,
+            "response": "",
+        }
+
+    # Resolve largest/latest transaction questions without relying on LLM
+    # classification; all filters are still applied to database records.
+    if re.search(
+        r"\b(?:largest|biggest|highest|most expensive)\s+"
+        r"(?:transaction|expense|purchase)\b",
+        latest_message,
+        re.IGNORECASE,
+    ):
+        highest_entities = {
+            "query_type": "highest",
+            "period": "all",
+        }
+        if re.search(r"\b(?:last|previous)\s+month\b", latest_message, re.IGNORECASE):
+            highest_entities["period"] = "last_month"
+        elif re.search(r"\b(?:this|current)\s+month\b", latest_message, re.IGNORECASE):
+            highest_entities["period"] = "current_month"
+        else:
+            # Explicit date ranges and weeks use exact date boundaries.
+            if re.search(r"\b(?:last|previous|this|current)\s+week\b", latest_message, re.IGNORECASE):
+                highest_start, highest_end = _resolve_analytics_period(latest_message)
+                highest_entities["start_date"] = highest_start.strftime("%d-%m-%Y")
+                highest_entities["end_date"] = highest_end.strftime("%d-%m-%Y")
+        return {
+            "intent": "transaction_query",
+            "entities": highest_entities,
+            "needs_clarification": False,
+            "response": "",
+        }
+
+    # --------------------------------------------------
     # Handle chatbot quick questions deterministically.
     # --------------------------------------------------
 
