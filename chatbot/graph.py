@@ -2894,7 +2894,7 @@ def detect_transaction_filter_request(message, today=None):
 
     text = str(message or "").strip()
     # Accept natural singular/plural transaction requests and "latest" phrasing.
-    if not re.search(r"\b(?:show|find|list|display|get|search)\b", text, re.IGNORECASE):
+    if not re.search(r"\b(?:show|find|list|display|get|search|look\s+up)\b", text, re.IGNORECASE):
         return None
     if not re.search(r"\b(?:transactions?|expenses?|expense|purchase|purchases)\b", text, re.IGNORECASE):
         return None
@@ -2925,7 +2925,7 @@ def detect_transaction_filter_request(message, today=None):
     # Resolve a merchant/expense name from natural transaction-search wording.
     # Avoid treating category names and date/payment qualifiers as merchant names.
     name_match = re.search(
-        r"\b(?:find|search\s+for|show|list|get)\s+(?:me\s+)?(?:all\s+)?(?:my\s+)?"
+        r"\b(?:find|search\s+for|look\s+up|show|list|get)\s+(?:me\s+)?(?:all\s+)?(?:my\s+)?"
         r"(.+?)\s+(?:transactions?|expenses?|purchases?)\b",
         text,
         re.IGNORECASE,
