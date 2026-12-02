@@ -2427,6 +2427,21 @@ def detect_simple_budget_query(message):
     if daily_pattern.search(message):
         return "daily_guidance"
 
+    # Detect a category-specific remaining-budget question first.
+    # Reuse the category names stored in the user's own database.
+    remaining_pattern = re.search(
+        r"\b(?:how\s+much\s+)?(?:can\s+i\s+still\s+spend|"
+        r"how\s+much\s+(?:is\s+)?left\s+(?:to\s+spend|in)|"
+        r"what(?:'s|\s+is)\s+left\s+to\s+spend|"
+        r"remaining\s+(?:amount|budget|balance))\b",
+        message,
+        re.IGNORECASE,
+    )
+    if remaining_pattern:
+        category_name = detect_analytics_category(message)
+        if category_name:
+            return "category_status"
+
     # Detect categories whose allocations have already been exceeded.
     if re.search(
         r"\b(?:which|what)\s+categor(?:y|ies)\b.*\b(?:exceeded|over\s+budget|overspent)\b"
@@ -6550,12 +6565,18 @@ def supervisor_node(state: FinSightState):
         from zoneinfo import ZoneInfo
         today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
         budget_start, _ = _resolve_analytics_period(latest_message, today=today)
+        budget_entities = {
+            "query_type": budget_query_type,
+            "budget_month": budget_start.strftime("%m-%Y"),
+        }
+        if budget_query_type == "category_status":
+            # Resolve the category from the database, not from a fixed list.
+            budget_entities["category_name"] = detect_analytics_category(
+                latest_message
+            )
         return {
             "intent": "budget_query",
-            "entities": {
-                "query_type": budget_query_type,
-                "budget_month": budget_start.strftime("%m-%Y"),
-            },
+            "entities": budget_entities,
             "needs_clarification": False,
             "response": ""
         }
