@@ -2818,15 +2818,60 @@ def detect_transaction_filter_request(message, today=None):
     from zoneinfo import ZoneInfo
 
     text = str(message or "").strip()
-    if not re.search(r"\b(?:show|find|list|display|get)\b", text, re.IGNORECASE):
+    # Accept natural singular/plural transaction requests and "latest" phrasing.
+    if not re.search(r"\b(?:show|find|list|display|get|search)\b", text, re.IGNORECASE):
         return None
-    if not re.search(r"\b(?:transactions?|expenses?)\b", text, re.IGNORECASE):
+    if not re.search(r"\b(?:transactions?|expenses?|expense|purchase|purchases)\b", text, re.IGNORECASE):
         return None
     if today is None:
         today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
 
     entities = {"query_type": "list", "period": "all"}
     lowered = text.casefold()
+
+    # Resolve category names from the user's actual category list.
+    # This supports requests such as "Find my Food transactions".
+    try:
+        available_categories = get_categories()
+        matched_categories = [
+            str(item.get("category_name"))
+            for item in available_categories
+            if item.get("category_name") and re.search(
+                r"(?<![A-Za-z0-9_])" + re.escape(str(item["category_name"])) + r"(?![A-Za-z0-9_])",
+                text,
+                re.IGNORECASE,
+            )
+        ]
+        if matched_categories:
+            entities["category_name"] = max(matched_categories, key=len)
+    except Exception as category_error:
+        print("[DEBUG] Category filter extraction failed:", category_error, flush=True)
+
+    # Resolve a merchant/expense name from natural transaction-search wording.
+    # Avoid treating category names and date/payment qualifiers as merchant names.
+    name_match = re.search(
+        r"\b(?:find|search\s+for|show|list|get)\s+(?:me\s+)?(?:all\s+)?(?:my\s+)?"
+        r"(.+?)\s+(?:transactions?|expenses?|purchases?)\b",
+        text,
+        re.IGNORECASE,
+    )
+    if name_match and "category_name" not in entities:
+        candidate_name = name_match.group(1).strip(" .,!?:;")
+        candidate_name = re.sub(r"^(?:the|my|all|latest|recent)\s+", "", candidate_name, flags=re.IGNORECASE)
+        candidate_name = re.sub(
+            r"\s+(?:for|from|in|during)\s+(?:this|last|current|previous)\s+(?:month|week|year)$",
+            "",
+            candidate_name,
+            flags=re.IGNORECASE,
+        ).strip()
+        if candidate_name and candidate_name.casefold() not in {"all", "my", "recent", "latest"}:
+            entities["expense_name"] = candidate_name
+
+    # "Latest grocery expense" is a latest-record lookup with a name filter.
+    if re.search(r"\b(?:latest|most recent|last)\b", lowered):
+        entities["query_type"] = "last"
+        entities["limit"] = 1
+
     payment_method = _extract_payment_method_filter(text)
     if payment_method:
         entities["payment_method"] = payment_method
@@ -2867,12 +2912,37 @@ def detect_transaction_filter_request(message, today=None):
         entities["end_date"] = target_date.strftime("%d-%m-%Y")
         entities["period_label"] = target_date.strftime("%d %B %Y")
 
+    if not target_date:
+        # Resolve calendar periods including "last week", "this month",
+        # named months and explicit date ranges.
+        has_period_reference = bool(re.search(
+            r"\b(?:this|current|last|previous)\s+(?:month|week|year)\b|"
+            r"\b(?:january|february|march|april|may|june|july|august|"
+            r"september|october|november|december|jan|feb|mar|apr|jun|"
+            r"jul|aug|sep|oct|nov|dec)\b|"
+            r"\b(?:between|from)\s+\d{1,2}\b",
+            lowered,
+            re.IGNORECASE,
+        ))
+        if has_period_reference:
+            start_date, end_date = _resolve_analytics_period(text, today=today)
+            entities["start_date"] = start_date.strftime("%d-%m-%Y")
+            entities["end_date"] = end_date.strftime("%d-%m-%Y")
+            entities["period_label"] = (
+                start_date.strftime("%B %Y")
+                if (start_date.year, start_date.month) == (end_date.year, end_date.month)
+                else f"{start_date.strftime('%d %b %Y')} – {end_date.strftime('%d %b %Y')}"
+            )
+
+    # A transaction query is useful when it contains a merchant, category,
+    # amount, payment method, date range or an explicit latest/highest request.
     if not any(key in entities for key in (
-        "payment_method", "min_amount", "max_amount", "start_date", "end_date"
+        "payment_method", "min_amount", "max_amount", "start_date", "end_date",
+        "category_name", "expense_name", "query_type"
     )):
         return None
 
-    if not target_date:
+    if not target_date and not ("start_date" in entities and "end_date" in entities):
         start_date, end_date = _resolve_analytics_period(text, today=today)
         entities["start_date"] = start_date.strftime("%d-%m-%Y")
         entities["end_date"] = end_date.strftime("%d-%m-%Y")
