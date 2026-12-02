@@ -5337,6 +5337,30 @@ def supervisor_node(state: FinSightState):
     # Handle chatbot quick questions deterministically.
     # --------------------------------------------------
 
+    # Resolve current-vs-previous-week comparisons without an LLM call.
+    weekly_comparison_request = detect_week_comparison_request(latest_message)
+    if weekly_comparison_request:
+        return {"intent": "analytics", "entities": weekly_comparison_request,
+                "needs_clarification": False, "response": ""}
+
+    # Resolve highest-spending-month questions using the current year-to-date.
+    highest_month_request = detect_highest_spending_month_request(latest_message)
+    if highest_month_request:
+        return {"intent": "analytics", "entities": highest_month_request,
+                "needs_clarification": False, "response": ""}
+
+    # Resolve a single category's percentage share against the user's categories.
+    category_share_request = detect_category_share_request(latest_message)
+    if category_share_request:
+        return {"intent": "analytics", "entities": category_share_request,
+                "needs_clarification": False, "response": ""}
+
+    # Parse payment-method and amount-threshold transaction filters deterministically.
+    transaction_filter_request = detect_transaction_filter_request(latest_message)
+    if transaction_filter_request:
+        return {"intent": "transaction_query", "entities": transaction_filter_request,
+                "needs_clarification": False, "response": ""}
+
     # Total spent and top categories default to the current month.
     quick_analytics = detect_period_analytics_request(latest_message)
     if quick_analytics:
@@ -5374,10 +5398,16 @@ def supervisor_node(state: FinSightState):
             flush=True
         )
 
+        # Resolve the requested month using the shared India-local date parser.
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+        budget_start, _ = _resolve_analytics_period(latest_message, today=today)
         return {
             "intent": "budget_query",
             "entities": {
-                "query_type": budget_query_type
+                "query_type": budget_query_type,
+                "budget_month": budget_start.strftime("%m-%Y"),
             },
             "needs_clarification": False,
             "response": ""
@@ -5419,15 +5449,46 @@ def supervisor_node(state: FinSightState):
                 "response": ""
             }
         
-    # Initialise the configured chat model.
-    model = get_chat_model()
+    # Continue an expense-creation clarification without asking Groq to
+    # reinterpret the previous request (for example, "today, UPI").
+    if state.get("needs_clarification") and state.get("intent") == "add_expense":
+        continued_entities = _parse_add_expense_details(
+            latest_message, state.get("entities") or {}
+        )
+        missing = _missing_expense_fields(continued_entities)
+        if not missing:
+            return {
+                "intent": "add_expense", "entities": continued_entities,
+                "needs_clarification": False, "response": "",
+            }
+        response = "I still need the following details: " + ", ".join(missing) + "."
+        return {
+            "intent": "add_expense", "entities": continued_entities,
+            "needs_clarification": True, "response": response,
+            "messages": [AIMessage(content=response)],
+        }
 
-    # Function calling validates structured arguments without relying on
-    # the fragile free-form JSON mode that caused Groq HTTP 400 errors.
-    structured_model = model.with_structured_output(
-        IntentResult,
-        method="function_calling"
-    )
+    # Parse a new expense request deterministically whenever amount and category
+    # are present. The graph's explicit approval workflow remains mandatory.
+    if re.search(r"\b(?:add|record|log|save)\b", latest_message, re.IGNORECASE):
+        expense_entities = _parse_add_expense_details(latest_message)
+        if expense_entities.get("amount") is not None and expense_entities.get("category"):
+            missing = _missing_expense_fields(expense_entities)
+            if missing:
+                response = "What " + " and ".join(missing) + " should I use for this expense?"
+                return {
+                    "intent": "add_expense", "entities": expense_entities,
+                    "needs_clarification": True, "response": response,
+                    "messages": [AIMessage(content=response)],
+                }
+            return {
+                "intent": "add_expense", "entities": expense_entities,
+                "needs_clarification": False, "response": "",
+            }
+
+    # Initialise the configured chat model. Avoid LangChain's synthetic
+    # function-calling wrapper: Groq GPT-OSS may emit an unregistered "json" tool.
+    model = get_chat_model()
 
     # Keep the full checkpointed history in LangGraph, but send only the
     # latest four exchanges to classification to reduce prompt token usage.
@@ -5437,12 +5498,23 @@ def supervisor_node(state: FinSightState):
         *recent_messages
     ]
 
-    # Avoid logging user message content because it may contain private
-    # financial details. The workflow stage is sufficient for diagnostics.
+    # Avoid logging private financial message contents.
     print("[DEBUG] Sending request to Groq for intent classification.", flush=True)
 
-    # Classify the latest request using the conversation context.
-    result = structured_model.invoke(conversation)
+    # Parse ordinary model text as JSON and validate it locally with Pydantic.
+    try:
+        result = _parse_supervisor_result(model, conversation)
+    except Exception as error:
+        print("[SUPERVISOR PARSE ERROR]", type(error).__name__, flush=True)
+        response = (
+            "I couldn't confidently interpret that request. Please rephrase it "
+            "with the spending period or transaction details you mean."
+        )
+        return {
+            "intent": "unknown", "entities": {},
+            "needs_clarification": True, "response": response,
+            "messages": [AIMessage(content=response)],
+        }
 
     # Extract the intent and entities returned by the LLM.
     detected_intent = result.intent
