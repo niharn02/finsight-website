@@ -4699,6 +4699,57 @@ def supervisor_node(state: FinSightState):
     latest_message = get_latest_user_message(messages)
 
     # --------------------------------------------------
+    # Resolve straightforward transaction-count questions deterministically.
+    # --------------------------------------------------
+    # Counting is a read-only database operation. Handle common natural
+    # phrasings here so a valid question does not depend on LLM classification.
+    count_request = bool(re.search(
+        r"\\b(?:how\\s+many|number\\s+of|count\\s+of)\\b.*"
+        r"\\b(?:transactions?|expenses?)\\b"
+        r"|\\b(?:count|total)\\s+(?:my\\s+)?(?:transactions?|expenses?)\\b",
+        latest_message,
+        re.IGNORECASE,
+    ))
+
+    if count_request:
+        # Resolve the requested calendar period without guessing a filter.
+        if re.search(
+            r"\\b(?:this|current)\\s+month\\b",
+            latest_message,
+            re.IGNORECASE,
+        ):
+            count_period = "current_month"
+        elif re.search(
+            r"\\b(?:last|previous)\\s+month\\b",
+            latest_message,
+            re.IGNORECASE,
+        ):
+            count_period = "last_month"
+        else:
+            # A count without a stated period covers all recorded transactions.
+            count_period = "all"
+
+        count_entities = {
+            **(state.get("entities") or {}),
+            "query_type": "count",
+            "period": count_period,
+        }
+
+        print(
+            "[DEBUG] Transaction-count request resolved:",
+            count_entities,
+            flush=True,
+        )
+
+        return {
+            "intent": "transaction_query",
+            "entities": count_entities,
+            "multi_requests": [],
+            "needs_clarification": False,
+            "response": "",
+        }
+
+    # --------------------------------------------------
     # Resolve edit/delete transaction identity before asking the LLM.
     # --------------------------------------------------
     # This handles both a complete request ("edit the Ticket transaction
