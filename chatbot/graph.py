@@ -4713,9 +4713,26 @@ def supervisor_node(state: FinSightState):
         latest_message,
         re.IGNORECASE,
     ))
+    # A previous LLM parse failure can temporarily leave the stored intent
+    # as "unknown". Recover the intended workflow from the actual clarification
+    # the assistant showed, rather than asking the model to infer it again.
+    previous_edit_prompt = any(
+        isinstance(message, AIMessage)
+        and re.search(
+            r"which transaction would you like me to (?:edit|delete)|"
+            r"which transaction would you like to (?:edit|delete)|"
+            r"please provide (?:the )?(?:transaction )?(?:id|details|expense name)",
+            str(message.content),
+            re.IGNORECASE,
+        )
+        for message in messages[:-1]
+    )
     continuing_edit_identity = (
         state.get("needs_clarification")
-        and previous_intent in ("edit_expense", "delete_expense")
+        and (
+            previous_intent in ("edit_expense", "delete_expense")
+            or previous_edit_prompt
+        )
         and state.get("selected_transaction_id") is None
         and not state.get("selected_transaction")
         and state.get("transaction_resolution_status") != "needs_selection"
