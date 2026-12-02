@@ -923,20 +923,128 @@ def analytics_node(state: FinSightState):
     if analytics_type == "payment_method_analysis":
         try:
             result = get_payment_method_analysis(start_date, end_date)
-            lines = [f"**Payment Method Analysis — {period_label}**", ""]
-            if not result["payment_methods"]:
+            methods = result.get("payment_methods", [])
+
+            # Rank by transaction count only when the user asks which method
+            # they use most; otherwise retain the spending-value ranking.
+            if entities.get("sort_by") == "transaction_count":
+                methods = sorted(
+                    methods,
+                    key=lambda item: int(item.get("transaction_count") or 0),
+                    reverse=True,
+                )
+                heading = f"**Most-used Payment Methods — {period_label}**"
+            else:
+                heading = f"**Payment Method Analysis — {period_label}**"
+
+            lines = [heading, ""]
+            if not methods:
                 lines.append("No expenses were recorded during this period.")
             else:
-                for item in result["payment_methods"]:
-                    lines.append(
-                        f"- **{item['payment_method']}**: "
-                        f"₹{item['total_spending']:,.2f} "
-                        f"({item['percentage']:.2f}%)"
+                for item in methods:
+                    method_detail = (
+                        f"{int(item.get('transaction_count') or 0)} transactions; "
+                        f"₹{float(item.get('total_spending') or 0):,.2f} spent"
+                        if entities.get("sort_by") == "transaction_count"
+                        else f"₹{item['total_spending']:,.2f} ({item['percentage']:.2f}%)"
                     )
+                    lines.append(f"- **{item['payment_method']}**: {method_detail}")
             response = "\n".join(lines)
         except Exception as error:
             print("[PAYMENT METHOD ANALYSIS ERROR]", str(error), flush=True)
             response = "I couldn't retrieve your payment-method analysis. Please try again."
+        return {
+            "response": response,
+            "messages": [AIMessage(content=response)],
+            "needs_clarification": False
+        }
+
+    if analytics_type == "unusual_expenses":
+        try:
+            from datetime import datetime
+
+            # Read only this authenticated user's expenses through the scoped adapter.
+            from chatbot.scoped_database import get_expenses
+            period_start = datetime.strptime(start_date, "%d-%m-%Y").date()
+            period_end = datetime.strptime(end_date, "%d-%m-%Y").date()
+            period_expenses = []
+
+            for expense in get_expenses():
+                try:
+                    expense_day = datetime.strptime(
+                        str(expense.get("expense_date") or ""),
+                        "%d-%m-%Y",
+                    ).date()
+                    amount = float(expense.get("amount") or 0)
+                except (TypeError, ValueError):
+                    continue
+
+                if period_start <= expense_day <= period_end and amount > 0:
+                    period_expenses.append({**expense, "_amount": amount})
+
+            # A minimum sample is needed before identifying statistical outliers.
+            if len(period_expenses) < 4:
+                response = (
+                    f"There aren't enough transactions in {period_label} "
+                    "to reliably identify unusual expenses. I need at least "
+                    "four transactions for this comparison."
+                )
+            else:
+                amounts = sorted(item["_amount"] for item in period_expenses)
+
+                # Calculate interpolated quartiles and the standard IQR fence.
+                def percentile(values, fraction):
+                    position = (len(values) - 1) * fraction
+                    lower = int(position)
+                    upper = min(lower + 1, len(values) - 1)
+                    weight = position - lower
+                    return values[lower] * (1 - weight) + values[upper] * weight
+
+                first_quartile = percentile(amounts, 0.25)
+                third_quartile = percentile(amounts, 0.75)
+                threshold = third_quartile + 1.5 * (third_quartile - first_quartile)
+                unusual = sorted(
+                    (item for item in period_expenses if item["_amount"] > threshold),
+                    key=lambda item: item["_amount"],
+                    reverse=True,
+                )
+
+                if not unusual:
+                    response = (
+                        f"I didn't find any unusually large transactions in "
+                        f"{period_label}. I compared transaction amounts using "
+                        "the standard interquartile-range (IQR) outlier rule."
+                    )
+                else:
+                    lines = [
+                        f"**Unusual Expenses — {period_label}**",
+                        "",
+                        f"I found {len(unusual)} transaction(s) above the "
+                        f"usual spending range (IQR threshold: ₹{threshold:,.2f}).",
+                        "",
+                        "| Expense | Category | Date | Amount |",
+                        "|---|---|---|---:|",
+                    ]
+                    for item in unusual:
+                        name = str(item.get("expense_name") or "Unnamed expense").replace("|", "\\|")
+                        category = str(item.get("category_name") or "Uncategorised").replace("|", "\\|")
+                        expense_date = str(item.get("expense_date") or "—")
+                        lines.append(
+                            f"| {name} | {category} | {expense_date} | "
+                            f"₹{item['_amount']:,.2f} |"
+                        )
+                    lines.extend([
+                        "",
+                        "This is a statistical flag based on the amounts of "
+                        "your other transactions in the selected period; it "
+                        "doesn't by itself mean a transaction is incorrect."
+                    ])
+                    response = "\n".join(lines)
+
+        except Exception as error:
+            print("[UNUSUAL EXPENSES ERROR]", str(error), flush=True)
+            response = "I couldn't check for unusual expenses. Please try again."
+
         return {
             "response": response,
             "messages": [AIMessage(content=response)],
@@ -2833,6 +2941,7 @@ def detect_period_analytics_request(message):
         "category_percentages": r"\b(?:category|categories)[\s-]+(?:wise[\s-]+)?spending\b|\bspending\s+by\s+categor(?:y|ies)\b|\bcategory\s+breakdown\b|\bcategory[\s-]+percentages\b",
         "payment_method_analysis": r"\b(?:payment\s+methods?|payment\s+method\s+analysis|spending\s+by\s+payment\s+methods?)\b",
         "top_expenses": r"\b(?:top|largest|biggest|highest)(?:\s+\d{1,2})?\s+expenses?\b|\bmost\s+expensive\s+transactions?\b",
+        "unusual_expenses": r"\b(?:unusual|abnormal|outlier|unexpected)\s+(?:expenses?|transactions?)\b|\b(?:any|are there)\s+(?:any\s+)?unusual\s+(?:expenses?|transactions?)\b",
         "monthly_trend": r"\bmonthly\s+(?:spending\s+)?trends?\b|\bspending\s+trend\b|\bcompare\s+(?:my\s+)?spending\s+over\s+(?:the\s+)?last\s+(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\s+months?\b",
         "total_spending": r"\b(?:overall\s+spending|overall\s+expenses|show\s+(?:me\s+)?(?:my\s+)?spending|show\s+(?:me\s+)?(?:my\s+)?expenses|total\s+spending|total\s+spent|total\s+expenses|how\s+much\s+(?:have|did)\s+i\s+spent|how\s+much\s+(?:have|did)\s+i\s+spend)\b",
     }
@@ -2871,6 +2980,18 @@ def detect_period_analytics_request(message):
         "end_date": end.strftime("%d-%m-%Y"),
         "period_label": period_label,
     }
+
+    # "Use the most" asks for transaction frequency, not the largest rupee total.
+    if (
+        analytics_type == "payment_method_analysis"
+        and re.search(
+            r"\b(?:use|used|pay|paid)\b.*\b(?:most|most often|most frequently)\b|"
+            r"\bwhich\s+payment\s+method\b.*\bmost\b",
+            message,
+            re.IGNORECASE,
+        )
+    ):
+        request["sort_by"] = "transaction_count"
 
     # Extract the requested count for ranked expense lists; default to five.
     if analytics_type == "top_expenses":
@@ -3598,10 +3719,13 @@ def detect_category_rank_request(message):
         r"\b(?:did\s+i\s+spend\s+the\s+most(?:\s+money)?(?:\s+(?:on|in))?|"
         r"contributed\s+the\s+most|had\s+the\s+most\s+spending|"
         r"accounts?\s+for\s+the\s+most|"
+        r"contributes?\s+(?:the\s+)?most|"
         r"has?\s+the\s+largest\s+share|"
         r"costs?\s+me\s+the\s+most|"
         r"is\s+the\s+most\s+expensive)\b|"
-        r"\bmost\s+spent\s+categor(?:y|ies)\b",
+        r"\bmost\s+spent\s+categor(?:y|ies)\b|"
+        r"\bwhere\s+(?:am\s+i|do\s+i)\s+spend(?:ing)?\s+(?:the\s+)?most"
+        r"(?:\s+of\s+my\s+money)?\b",
         re.IGNORECASE
     )
 
