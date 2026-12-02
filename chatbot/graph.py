@@ -3268,6 +3268,15 @@ def detect_period_analytics_request(message):
         return None
 
     start, end = _resolve_analytics_period(message)
+
+    # Keep the named-month pattern local to this detector. The resolver has
+    # its own copy because it also parses and converts the month names.
+    month_pattern = (
+        r"january|february|march|april|may|june|july|august|"
+        r"september|sept|october|november|december|"
+        r"jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec"
+    )
+
     if start == end:
         # A specific date should be displayed as a date, not its whole month.
         period_label = start.strftime("%d %B %Y")
