@@ -1317,12 +1317,30 @@ def chat():
             "show_turn_limit_warning": previous_user_turns + 1 == max_user_turns - 1
         }), 200
 
-    except Exception:
-        # Log diagnostic details server-side without exposing them to the browser.
+    except Exception as error:
+        # Keep provider diagnostics in server logs, never in the browser response.
         app.logger.exception("Unexpected error while processing chat request.")
+
+        # Groq rate limits are temporary capacity errors, not application crashes.
+        provider_response = getattr(error, "response", None)
+        provider_status = (
+            getattr(error, "status_code", None)
+            or getattr(provider_response, "status_code", None)
+        )
+        error_text = str(error).casefold()
+
+        if provider_status == 429 or "rate_limit_exceeded" in error_text or "rate limit" in error_text:
+            return jsonify({
+                "status": "error",
+                "message": (
+                    "Clarry is temporarily busy because the AI service has "
+                    "reached its usage limit. Please wait a short while and try again."
+                )
+            }), 503, {"Retry-After": "10"}
+
         return jsonify({
             "status": "error",
-            "message": "An unexpected error occurred. Please try again."
+            "message": "Clarry couldn't process that message right now. Please try again."
         }), 500
 
 
