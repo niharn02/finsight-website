@@ -2349,7 +2349,7 @@ def detect_highest_spending_month_request(message, today=None):
     text = str(message or "").strip().casefold()
     if not re.search(
         r"\b(?:highest|top|most expensive|biggest)\s+spending\s+months?\b"
-        r"|\bwhich month\b.*\b(?:spent the most|highest spending)\b",
+        r"|\bwhich month\b.*\b(?:spent the most|spend the most|highest spending)\b",
         text,
     ):
         return None
@@ -6281,7 +6281,7 @@ def budget_query_node(state: FinSightState):
             else:
                 below_limit = [
                     item for item in allocated
-                    if float(item.get("total_spending") or 0) < float(item.get("budget_amount") or 0)
+                    if float(item.get("total_spending") or 0) <= float(item.get("budget_amount") or 0) + 0.005
                 ]
                 selected = max(
                     below_limit or allocated,
@@ -6354,9 +6354,9 @@ def budget_query_node(state: FinSightState):
             # category in that month; it must not be reported as ₹0 remaining.
             if category_budget_amount <= 0:
                 response = (
-                    f"**{canonical_category_name} Budget – {budget_month}**\n\n"
+                    f"**{canonical_category_name} Budget – {budget_label}**\n\n"
                     f"No budget has been set for **{canonical_category_name}** "
-                    f"in {budget_month}. The category exists in FinSight, "
+                    f"in {budget_label}. The category exists in FinSight, "
                     "but it has no budget allocation for this month."
                 )
                 return {
@@ -6391,7 +6391,7 @@ def budget_query_node(state: FinSightState):
             )
 
             response = (
-                f"**{canonical_category_name} Budget – {budget_month}**\n\n"
+                f"**{canonical_category_name} Budget – {budget_label}**\n\n"
                 f"- Budget limit: ₹{category_budget_amount:,.2f}\n"
                 f"- Total spending: ₹{category_spending:,.2f}\n"
                 f"- Remaining budget: ₹{category_remaining:,.2f}\n"
