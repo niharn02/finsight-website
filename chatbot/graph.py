@@ -935,7 +935,7 @@ def analytics_node(state: FinSightState):
                     f"(₹{float(highest['summary']['total_spending']):,.2f})"
                 ])
 
-            response = "\\n".join(lines)
+            response = "\n".join(lines)
         except Exception as error:
             print("[MULTI-MONTH ANALYSIS ERROR]", str(error), flush=True)
             response = (
@@ -3125,14 +3125,14 @@ def detect_multi_month_summary_request(message, today=None):
 
     # Require an explicit monthly-analysis request and a "last N months" range.
     if not re.search(
-        r"\\bmonthly\\b.*\\b(?:analysis|summary|breakdown)\\b|"
-        r"\\b(?:analysis|summary|breakdown)\\b.*\\bmonthly\\b",
+        r"\bmonthly\b.*\b(?:analysis|summary|breakdown)\b|"
+        r"\b(?:analysis|summary|breakdown)\b.*\bmonthly\b",
         text,
     ):
         return None
 
     match = re.search(
-        r"\\blast\\s+(\\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\\s+months?\\b",
+        r"\blast\s+(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\s+months?\b",
         text,
     )
     if not match:
