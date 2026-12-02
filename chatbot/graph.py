@@ -4354,14 +4354,16 @@ def supervisor_node(state: FinSightState):
     # "what about last month?" after viewing this month's transactions.
     previous_intent = state.get("intent")
     previous_entities = (state.get("entities") or {}).copy()
-    # Handle payment-method-only follow-ups such as:
-    # "What about transactions done with Credit Card?"
-    # Keep the previous date/category/amount filters and replace only
-    # the payment method explicitly requested in the latest message.
+    # Handle natural payment-method follow-ups, including short forms such as:
+    # "What about credit card?", "and UPI?", or
+    # "What about transactions paid with Credit Card?"
+    # The payment method is the only filter changed; the previous date,
+    # category, amount and transaction-name filters remain active.
     payment_followup = re.fullmatch(
         r"\s*(?:(?:and|what about|how about)\s+)?"
         r"(?:(?:my\s+)?transactions?\s+)?"
-        r"(?:(?:done\s+)?(?:using|with|via|paid\s+with)\s+)"
+        r"(?:(?:done\s+)?(?:using|with|via|paid\s+with)\s+)?"
+        r"(?:the\s+)?"
         r"([A-Za-z][A-Za-z0-9 &_-]*?)"
         r"[?.!\s]*",
         latest_message,
