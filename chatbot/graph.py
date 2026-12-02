@@ -2977,15 +2977,8 @@ def detect_transaction_filter_request(message, today=None):
     )):
         return None
 
-    if not target_date and not ("start_date" in entities and "end_date" in entities):
-        start_date, end_date = _resolve_analytics_period(text, today=today)
-        entities["start_date"] = start_date.strftime("%d-%m-%Y")
-        entities["end_date"] = end_date.strftime("%d-%m-%Y")
-        entities["period_label"] = (
-            start_date.strftime("%B %Y")
-            if (start_date.year, start_date.month) == (end_date.year, end_date.month)
-            else f"{start_date.strftime('%d %b %Y')} – {end_date.strftime('%d %b %Y')}"
-        )
+    # Leave the date boundaries unset when the user did not specify a period.
+    # This allows merchant/category searches to cover all recorded transactions.
     return entities
 
 def _parse_add_expense_details(message, existing=None):
