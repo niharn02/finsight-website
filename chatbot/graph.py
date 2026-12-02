@@ -3978,8 +3978,8 @@ def detect_category_rank_request(message):
         r"costs?\s+me\s+the\s+most|"
         r"is\s+the\s+most\s+expensive)\b|"
         r"\bmost\s+spent\s+categor(?:y|ies)\b|"
-        r"\bwhere\s+(?:am\s+i|do\s+i)\s+spend(?:ing)?\s+(?:the\s+)?most"
-        r"(?:\s+of\s+my\s+money)?\b",
+        r"\bwhere\s+(?:(?:am\s+i|do\s+i)\s+spend(?:ing)?|did\s+i\s+spend)\s+(?:the\s+)?most"
+        r"(?:\s+(?:money|of\s+my\s+money))?\b",
         re.IGNORECASE
     )
 
