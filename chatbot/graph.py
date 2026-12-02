@@ -8165,6 +8165,12 @@ def edit_preparation_node(state: FinSightState):
                 and str(entities.get("expense_name", "")).strip().casefold()
                 == str(original.get("expense_name", "")).strip().casefold()
             )
+            # A payment method copied from the transaction-search filter is
+            # context, not an edit request, when it matches the selected row.
+            and not (
+                field == "payment_method"
+                and proposed.get("payment_method") == original.get("payment_method")
+            )
         ]
     )
 
