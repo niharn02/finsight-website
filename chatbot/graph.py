@@ -903,9 +903,11 @@ def analytics_node(state: FinSightState):
             result = get_monthly_spending_trend(start_date, end_date)
             months = result.get("months", [])
             if months:
+                from datetime import datetime
                 highest = max(months, key=lambda item: float(item.get("total_spending") or 0))
+                highest_label = datetime.strptime(highest["month"], "%m-%Y").strftime("%B %Y")
                 response = (
-                    f"Your highest-spending month in {period_label} was **{highest['month']}**, "
+                    f"Your highest-spending month in {period_label} was **{highest_label}**, "
                     f"with **₹{float(highest['total_spending']):,.2f}** spent."
                 )
             else:
@@ -993,14 +995,16 @@ def analytics_node(state: FinSightState):
 
     if analytics_type == "monthly_trend":
         try:
+            from datetime import datetime
             result = get_monthly_spending_trend(start_date, end_date)
-            lines = ["**Monthly Spending Trend**", ""]
+            lines = [f"**Monthly Spending Trend — {period_label}**", ""]
             if not result["months"]:
                 lines.append("No expenses were recorded in the selected period.")
             else:
                 for item in result["months"]:
+                    month_label = datetime.strptime(item["month"], "%m-%Y").strftime("%B %Y")
                     line = (
-                        f"- **{item['month']}**: "
+                        f"- **{month_label}**: "
                         f"₹{item['total_spending']:,.2f}"
                     )
                     change = item.get("percentage_change")
