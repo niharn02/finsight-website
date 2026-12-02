@@ -4699,6 +4699,133 @@ def supervisor_node(state: FinSightState):
     latest_message = get_latest_user_message(messages)
 
     # --------------------------------------------------
+    # Resolve edit/delete transaction identity before asking the LLM.
+    # --------------------------------------------------
+    # This handles both a complete request ("edit the Ticket transaction
+    # from yesterday") and a short answer ("Ticket") after the bot asks
+    # which transaction should be edited. The transaction search remains
+    # read-only; the existing approval flow is still required for changes.
+    previous_intent = state.get("intent")
+    previous_entities = (state.get("entities") or {}).copy()
+    edit_or_delete_request = bool(re.search(
+        r"\b(?:edit|update|change|delete|remove)\b.*\b(?:transaction|expense)\b"
+        r"|\b(?:edit|update|change|delete|remove)\s+(?:my\s+)?(?:transaction|expense)\b",
+        latest_message,
+        re.IGNORECASE,
+    ))
+    continuing_edit_identity = (
+        state.get("needs_clarification")
+        and previous_intent in ("edit_expense", "delete_expense")
+        and state.get("selected_transaction_id") is None
+        and not state.get("selected_transaction")
+        and state.get("transaction_resolution_status") != "needs_selection"
+    )
+
+    if edit_or_delete_request or continuing_edit_identity:
+        # Strip the action and transaction wording from a complete request.
+        search_text = latest_message.strip()
+        search_text = re.sub(
+            r"^\s*(?:please\s+)?(?:edit|update|change|delete|remove)\s+"
+            r"(?:the\s+|my\s+)?(?:transaction|expense)\s*",
+            "",
+            search_text,
+            flags=re.IGNORECASE,
+        )
+        search_text = re.sub(
+            r"^\s*(?:please\s+)?(?:edit|update|change|delete|remove)\s+",
+            "",
+            search_text,
+            flags=re.IGNORECASE,
+        )
+
+        # Resolve an optional relative or explicit date filter independently
+        # from the expense name, so "Ticket from yesterday" searches only
+        # the intended day rather than every transaction named Ticket.
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        local_today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+        date_phrase = re.search(
+            r"\b(?:day\s+before\s+yesterday|yesterday|today)\b",
+            search_text,
+            re.IGNORECASE,
+        )
+        date_boundaries = None
+        if date_phrase:
+            date_boundaries = _resolve_analytics_period(
+                date_phrase.group(0), today=local_today
+            )
+            search_text = (
+                search_text[:date_phrase.start()] +
+                " " +
+                search_text[date_phrase.end():]
+            )
+        else:
+            numeric_date = re.search(
+                r"(?<!\d)\d{1,2}[-/]\d{1,2}[-/]\d{4}(?!\d)",
+                search_text,
+            )
+            if numeric_date:
+                date_boundaries = _resolve_analytics_period(
+                    numeric_date.group(0), today=local_today
+                )
+                search_text = (
+                    search_text[:numeric_date.start()] +
+                    " " +
+                    search_text[numeric_date.end():]
+                )
+
+        # Remove conversational filler while preserving the expense name.
+        search_text = re.sub(
+            r"\b(?:from|on|dated|date|in|for|please|the|my|transaction|expense)\b",
+            " ",
+            search_text,
+            flags=re.IGNORECASE,
+        )
+        search_text = re.sub(r"\s+", " ", search_text).strip(" .,:;!?-")
+
+        if not search_text:
+            response = (
+                "Which transaction would you like me to "
+                + ("delete" if re.search(r"\b(?:delete|remove)\b", latest_message, re.I) else "edit")
+                + "? Please provide its expense name or transaction ID."
+            )
+            return {
+                "intent": "delete_expense" if re.search(r"\b(?:delete|remove)\b", latest_message, re.I) else "edit_expense",
+                "entities": previous_entities,
+                "needs_clarification": True,
+                "response": response,
+                "messages": [AIMessage(content=response)],
+            }
+
+        search_intent = (
+            "delete_expense"
+            if re.search(r"\b(?:delete|remove)\b", latest_message, re.IGNORECASE)
+            or previous_intent == "delete_expense"
+            else "edit_expense"
+        )
+        search_entities = {
+            **previous_entities,
+            "expense_name": search_text,
+        }
+        if date_boundaries:
+            search_entities["start_date"] = date_boundaries[0].strftime("%d-%m-%Y")
+            search_entities["end_date"] = date_boundaries[1].strftime("%d-%m-%Y")
+
+        print(
+            "[DEBUG] Deterministic transaction edit/delete search:",
+            {"intent": search_intent, "expense_name": search_text,
+             "start_date": search_entities.get("start_date"),
+             "end_date": search_entities.get("end_date")},
+            flush=True,
+        )
+        return {
+            "intent": search_intent,
+            "entities": search_entities,
+            "needs_clarification": False,
+            "response": "",
+        }
+
+    # --------------------------------------------------
     # Resolve transaction-query follow-ups deterministically.
     # --------------------------------------------------
 
