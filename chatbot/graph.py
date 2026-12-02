@@ -2552,6 +2552,15 @@ def _resolve_analytics_period(message, today=None):
     text = str(message).strip().casefold()
     today = today or datetime.now(ZoneInfo("Asia/Kolkata")).date()
 
+    # Resolve relative single-day requests before broader month fallbacks.
+    # Using the India-local date keeps "today" and "yesterday" consistent
+    # with the application's expected reporting timezone.
+    if re.search(r"\\byesterday\\b", text):
+        selected_date = today - timedelta(days=1)
+        return selected_date, selected_date
+    if re.search(r"\\btoday\\b", text):
+        return today, today
+
     # Resolve weeks and years before named-month parsing.
     current_week_start = today - timedelta(days=today.weekday())
     if re.search(r"\b(?:last|previous)\s+week\b", text):
