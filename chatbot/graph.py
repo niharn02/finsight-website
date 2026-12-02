@@ -2401,7 +2401,7 @@ def _extract_payment_method_filter(message):
     """Extract any explicitly named payment method, not just a fixed allowlist."""
     text = str(message or "").strip()
     match = re.search(
-        r"\b(?:using|via|with|paid\s+with|payment\s+method)\s*[:=-]?\s*"
+        r"\b(?:paid\s+with|payment\s+method|using|via|(?!payment\s+method\b)with)\s*[:=-]?\s*"
         r"(.+?)"
         r"(?=\s+(?:for|in|during)\s+(?:this|last|current|previous|"
         r"january|february|march|april|may|june|july|august|september|"
