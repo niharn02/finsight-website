@@ -2303,15 +2303,15 @@ def detect_simple_budget_query(message):
 
     # Identify the category with the highest percentage of its budget used.
     highest_utilisation_pattern = re.compile(
-        r"\\b(?:"
-        r"(?:which|what)\\s+categor(?:y|ies)\\b.*"
-        r"(?:highest|maximum|max|most)\\b.*"
-        r"(?:budget\\s+)?utili[sz]ation|"
-        r"(?:which|what)\\s+categor(?:y|ies)\\b.*"
-        r"(?:uses?|used|spends?|spent)\\b.*"
-        r"(?:most|highest)\\b.*\\bbudget|"
-        r"\\b(?:highest|maximum|max)\\s+budget\\s+utili[sz]ation\\b|"
-        r"\\bmost\\s+utili[sz]ed\\s+(?:budget\\s+)?categor(?:y|ies)\\b"
+        r"\b(?:"
+        r"(?:which|what)\s+categor(?:y|ies)\b.*"
+        r"(?:highest|maximum|max|most)\b.*"
+        r"(?:budget\s+)?utili[sz]ation|"
+        r"(?:which|what)\s+categor(?:y|ies)\b.*"
+        r"(?:uses?|used|spends?|spent)\b.*"
+        r"(?:most|highest)\b.*\bbudget|"
+        r"\b(?:highest|maximum|max)\s+budget\s+utili[sz]ation\b|"
+        r"\bmost\s+utili[sz]ed\s+(?:budget\s+)?categor(?:y|ies)\b"
         r")",
         re.IGNORECASE
     )
@@ -6782,9 +6782,9 @@ def budget_query_node(state: FinSightState):
                     response = (
                         f"**{selected['category_name']}** has the highest "
                         f"budget utilisation in {budget_label} "
-                        f"at **{highest_value:.1f}%**.\\n\\n"
-                        f"- Spent: ₹{float(selected['total_spending']):,.2f}\\n"
-                        f"- Category budget: ₹{float(selected['budget_amount']):,.2f}\\n"
+                        f"at **{highest_value:.1f}%**.\n\n"
+                        f"- Spent: ₹{float(selected['total_spending']):,.2f}\n"
+                        f"- Category budget: ₹{float(selected['budget_amount']):,.2f}\n"
                         f"- Remaining: ₹{float(selected['remaining_budget']):,.2f}"
                     )
                 else:
@@ -6800,7 +6800,7 @@ def budget_query_node(state: FinSightState):
                             f"₹{float(item['total_spending']):,.2f} spent "
                             f"of ₹{float(item['budget_amount']):,.2f}"
                         )
-                    response = "\\n".join(lines)
+                    response = "\n".join(lines)
 
             return {
                 "response": response,
