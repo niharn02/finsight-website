@@ -4705,6 +4705,64 @@ def supervisor_node(state: FinSightState):
         }
 
     # --------------------------------------------------
+    # Transaction-search period follow-ups: preserve the original filters.
+    # --------------------------------------------------
+    # Example: after "Show my UPI transactions for last month", a short
+    # reply such as "and this month?" should change only the date range.
+    transaction_period_match = re.fullmatch(
+        r"\\s*(?:(?:and|what about|how about)\\s+)?"
+        r"(this month|current month|last month|previous month|"
+        r"this week|current week|last week|previous week|"
+        r"this year|current year|last year|previous year)"
+        r"[?.!\\s]*",
+        latest_message,
+        re.IGNORECASE,
+    )
+
+    previous_transaction_entities = (state.get("entities") or {}).copy()
+    if (
+        transaction_period_match
+        and state.get("intent") == "transaction_query"
+        and previous_transaction_entities.get("query_type", "list") == "list"
+    ):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        # Resolve the new period in India-local time, as for initial queries.
+        requested_period = transaction_period_match.group(1).casefold()
+        period_start, period_end = _resolve_analytics_period(
+            requested_period,
+            today=datetime.now(ZoneInfo("Asia/Kolkata")).date(),
+        )
+
+        # Keep payment method, category, amount, and name filters unchanged.
+        previous_transaction_entities.update({
+            "period": "all",
+            "start_date": period_start.strftime("%d-%m-%Y"),
+            "end_date": period_end.strftime("%d-%m-%Y"),
+            "period_label": (
+                period_start.strftime("%B %Y")
+                if (period_start.year, period_start.month)
+                == (period_end.year, period_end.month)
+                else f"{period_start.strftime('%d %b %Y')} – "
+                     f"{period_end.strftime('%d %b %Y')}"
+            ),
+        })
+
+        print(
+            "[DEBUG] Transaction period follow-up detected; "
+            "preserving existing filters:",
+            previous_transaction_entities,
+            flush=True,
+        )
+        return {
+            "intent": "transaction_query",
+            "entities": previous_transaction_entities,
+            "needs_clarification": False,
+            "response": "",
+        }
+
+    # --------------------------------------------------
     # General period follow-ups for all supported analytics.
     # --------------------------------------------------
 
