@@ -2411,15 +2411,6 @@ def _extract_payment_method_filter(message):
         text,
         re.IGNORECASE,
     )
-    if not match:
-        return None
-
-    # Remove conversational filler and normalise spacing before comparing.
-    method = re.sub(r"\s+", " ", match.group(1)).strip(" \t\r\n.,!?;:")
-    method = re.sub(r"^(?:the|a|an)\s+", "", method, flags=re.IGNORECASE).strip()
-    if not method:
-        return None
-
     # Keep common FinSight labels consistent while allowing custom labels too.
     canonical = {
         "upi": "UPI",
@@ -2432,7 +2423,31 @@ def _extract_payment_method_filter(message):
         "netbanking": "Net Banking",
         "card": "Card",
     }
-    return canonical.get(method.casefold(), method)
+
+    if match:
+        # Remove conversational filler and normalise spacing before comparing.
+        method = re.sub(r"\s+", " ", match.group(1)).strip(" \t\r\n.,!?;:")
+        method = re.sub(r"^(?:the|a|an)\s+", "", method, flags=re.IGNORECASE).strip()
+
+        # Correct a missing separator before "for" in a temporal phrase.
+        for known_method, canonical_name in sorted(
+            canonical.items(), key=lambda item: len(item[0]), reverse=True
+        ):
+            if method.casefold() == known_method + "for":
+                return canonical_name
+
+        if method:
+            return canonical.get(method.casefold(), method)
+
+    # Also recognise a payment method named directly in a transaction query,
+    # e.g. "Show Cash transactions this month".
+    for known_method, canonical_name in sorted(
+        canonical.items(), key=lambda item: len(item[0]), reverse=True
+    ):
+        if re.search(r"(?<![A-Za-z0-9_])" + re.escape(known_method) + r"(?![A-Za-z0-9_])", text, re.IGNORECASE):
+            return canonical_name
+
+    return None
 
 
 def detect_transaction_filter_request(message, today=None):
