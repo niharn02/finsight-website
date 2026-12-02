@@ -2397,6 +2397,44 @@ def detect_category_share_request(message, today=None):
     }
 
 
+def _extract_payment_method_filter(message):
+    """Extract any explicitly named payment method, not just a fixed allowlist."""
+    text = str(message or "").strip()
+    match = re.search(
+        r"\b(?:using|via|with|paid\s+with|payment\s+method)\s*[:=-]?\s*"
+        r"(.+?)"
+        r"(?=\s+(?:for|in|during)\s+(?:this|last|current|previous|"
+        r"january|february|march|april|may|june|july|august|september|"
+        r"october|november|december|\d{1,2}[-/]\d{1,2})\b"
+        r"|\s+(?:this|last|current|previous)\s+(?:month|week|year)\b"
+        r"|[?.!,;]|$)",
+        text,
+        re.IGNORECASE,
+    )
+    if not match:
+        return None
+
+    # Remove conversational filler and normalise spacing before comparing.
+    method = re.sub(r"\s+", " ", match.group(1)).strip(" \t\r\n.,!?;:")
+    method = re.sub(r"^(?:the|a|an)\s+", "", method, flags=re.IGNORECASE).strip()
+    if not method:
+        return None
+
+    # Keep common FinSight labels consistent while allowing custom labels too.
+    canonical = {
+        "upi": "UPI",
+        "cash": "Cash",
+        "credit": "Credit Card",
+        "credit card": "Credit Card",
+        "debit": "Debit Card",
+        "debit card": "Debit Card",
+        "net banking": "Net Banking",
+        "netbanking": "Net Banking",
+        "card": "Card",
+    }
+    return canonical.get(method.casefold(), method)
+
+
 def detect_transaction_filter_request(message, today=None):
     """Parse common transaction payment and amount filters without LLM inference."""
     text = str(message or "").strip()
@@ -2406,17 +2444,9 @@ def detect_transaction_filter_request(message, today=None):
         return None
     entities = {"query_type": "list", "period": "all"}
     lowered = text.casefold()
-    payment_match = re.search(
-        r"\b(?:using|via|paid\s+with|payment\s+method)\s+"
-        r"(upi|cash|credit\s+card|debit\s+card|net\s+banking|card)\b",
-        lowered,
-    )
-    if payment_match:
-        method = payment_match.group(1)
-        entities["payment_method"] = {
-            "upi": "UPI", "cash": "Cash", "credit card": "Credit Card",
-            "debit card": "Debit Card", "net banking": "Net Banking", "card": "Card",
-        }[method]
+    payment_method = _extract_payment_method_filter(text)
+    if payment_method:
+        entities["payment_method"] = payment_method
     threshold_match = re.search(
         r"\b(above|over|greater\s+than|more\s+than|at\s+least|below|under|less\s+than|at\s+most)\s+"
         r"(?:₹|rs\.?\s*)?([\d,]+(?:\.\d{1,2})?)",
@@ -6936,18 +6966,10 @@ def transaction_query_node(state: FinSightState):
             max_exclusive = not bool(re.search(r"\bat\s+most\b", match.group(0), re.IGNORECASE))
 
     # Parse the payment method directly if the supervisor omitted it.
-    payment_method_filter = entities.get("payment_method")
-    if not payment_method_filter:
-        match = re.search(
-            r"\b(?:using|via|paid\s+with|payment\s+method)\s+(upi|cash|credit\s+card|debit\s+card|net\s+banking|card)\b",
-            latest_user_text, re.IGNORECASE
-        )
-        if match:
-            method = match.group(1).casefold()
-            payment_method_filter = {
-                "upi": "UPI", "cash": "Cash", "credit card": "Credit Card",
-                "debit card": "Debit Card", "net banking": "Net Banking", "card": "Card",
-            }[method]
+    payment_method_filter = (
+        entities.get("payment_method")
+        or _extract_payment_method_filter(latest_user_text)
+    )
 
     # A threshold is not an exact-amount request; do not require both
     # amount == 2,000 and amount > 2,000 for the same transaction.
