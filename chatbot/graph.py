@@ -4704,9 +4704,9 @@ def supervisor_node(state: FinSightState):
     # Counting is a read-only database operation. Handle common natural
     # phrasings here so a valid question does not depend on LLM classification.
     count_request = bool(re.search(
-        r"\\b(?:how\\s+many|number\\s+of|count\\s+of)\\b.*"
-        r"\\b(?:transactions?|expenses?)\\b"
-        r"|\\b(?:count|total)\\s+(?:my\\s+)?(?:transactions?|expenses?)\\b",
+        r"\b(?:how\s+many|number\s+of|count\s+of)\b.*"
+        r"\b(?:transactions?|expenses?)\b"
+        r"|\b(?:count|total)\s+(?:my\s+)?(?:transactions?|expenses?)\b",
         latest_message,
         re.IGNORECASE,
     ))
@@ -4714,13 +4714,13 @@ def supervisor_node(state: FinSightState):
     if count_request:
         # Resolve the requested calendar period without guessing a filter.
         if re.search(
-            r"\\b(?:this|current)\\s+month\\b",
+            r"\b(?:this|current)\s+month\b",
             latest_message,
             re.IGNORECASE,
         ):
             count_period = "current_month"
         elif re.search(
-            r"\\b(?:last|previous)\\s+month\\b",
+            r"\b(?:last|previous)\s+month\b",
             latest_message,
             re.IGNORECASE,
         ):
