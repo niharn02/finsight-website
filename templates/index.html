@@ -1434,6 +1434,8 @@ $('#bu-form').addEventListener('submit',async e=>{
   }
   const br=await fetch('/api/budgets/categories',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({category_id:CATEGORY_IDS[category],budget_amount:amt,budget_month:month})});
   const bj=await br.json();if(!br.ok)throw new Error(bj.message||'Unable to save category budget.');
+  // Refresh this month's cached trend budget after a budget change.
+  delete AN_HIST_BUDGETS[`${yr}-${month.slice(0,2)}`];
   bm.close();await loadDatabaseData();ntMut=true;renderAll();toast(`Saved ${category} budget · ${inr(amt)}`);
  }catch(error){bErr.textContent=error.message||'Unable to save budget.'}
 });
@@ -1443,6 +1445,9 @@ $('#bu-remove').addEventListener('click',async()=>{
   const month=`${String(DM()+1).padStart(2,'0')}-${selectedYear()}`;
   const response=await fetch(`/api/categories/${CATEGORY_IDS[key]}`,{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({budget_month:month})});
   const result=await response.json();if(!response.ok)throw new Error(result.message||'Unable to delete category.');
+  // Refresh this month's cached trend budget after removing a category allocation.
+  const [budgetMonth,budgetYear]=month.split('-');
+  delete AN_HIST_BUDGETS[`${budgetYear}-${budgetMonth}`];
   bm.close();await loadDatabaseData();ntMut=true;renderAll();toast(`Removed ${key} from this period`);
  }catch(error){bErr.textContent=error.message||'Unable to update budget.'}
 });
