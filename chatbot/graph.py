@@ -2922,6 +2922,11 @@ def detect_transaction_filter_request(message, today=None):
     except Exception as category_error:
         print("[DEBUG] Category filter extraction failed:", category_error, flush=True)
 
+    # Detect payment methods before parsing the merchant/expense name.
+    # This prevents phrases such as "UPI transactions" from becoming both
+    # an expense-name filter and a payment-method filter.
+    detected_payment_method = _extract_payment_method_filter(text)
+
     # Resolve a merchant/expense name from natural transaction-search wording.
     # Avoid treating category names and date/payment qualifiers as merchant names.
     name_match = re.search(
@@ -2953,9 +2958,23 @@ def detect_transaction_filter_request(message, today=None):
             candidate_name,
             flags=re.IGNORECASE,
         ).strip()
-        if candidate_name and candidate_name.casefold() not in {
-            "all", "my", "recent", "latest", "expenses", "transactions"
-        }:
+        # Ignore generic pronouns/fillers and recognised payment labels.
+        # The name regex can capture "my" in "Show all my expenses" because
+        # optional prefix groups may backtrack; it must not create a false
+        # expense-name filter from that capture.
+        generic_name_terms = {
+            "all", "my", "all my", "recent", "latest",
+            "expenses", "transactions", "purchases"
+        }
+        is_payment_method_name = bool(
+            detected_payment_method
+            and candidate_name.casefold() == detected_payment_method.casefold()
+        )
+        if (
+            candidate_name
+            and candidate_name.casefold() not in generic_name_terms
+            and not is_payment_method_name
+        ):
             entities["expense_name"] = candidate_name
 
     # Only explicit recency language selects the latest matching record.
@@ -2967,9 +2986,9 @@ def detect_transaction_filter_request(message, today=None):
         entities["query_type"] = "last"
         entities["limit"] = 1
 
-    payment_method = _extract_payment_method_filter(text)
-    if payment_method:
-        entities["payment_method"] = payment_method
+    # Reuse the payment method already detected above.
+    if detected_payment_method:
+        entities["payment_method"] = detected_payment_method
 
     threshold_match = re.search(
         r"\b(above|over|greater\s+than|more\s+than|at\s+least|below|under|less\s+than|at\s+most)\s+"
