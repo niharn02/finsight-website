@@ -2924,16 +2924,27 @@ def _parse_add_expense_details(message, existing=None):
     # Capture currency-prefixed or explicitly labelled amounts.
     amount_match = re.search(
         r"(?:₹|rs\.?\s*)([\d][\d,]*(?:\.\d{1,2})?)"
-        r"|\bamount\s*(?:is|of|=|:)?\s*([\d][\d,]*(?:\.\d{1,2})?)",
+        r"|\bamount\s*(?:is|of|=|:)?\s*([\d][\d,]*(?:\.\d{1,2})?)"
+        r"|\bfor\s+(?:₹\s*)?([\d][\d,]*(?:\.\d{1,2})?)",
         text, re.IGNORECASE
     )
     if amount_match:
+        # Accept currency values, explicitly labelled amounts, and natural
+        # constructions such as "add a ticket under Travel for 180".
         raw_amount = next((group for group in amount_match.groups() if group), None)
         if raw_amount:
             entities["amount"] = float(raw_amount.replace(",", ""))
-    elif not entities.get("amount") and re.fullmatch(r"(?:₹\s*)?[\d][\d,]*(?:\.\d{1,2})?", text):
-        # A standalone number is an amount only during an active add-expense clarification.
-        entities["amount"] = float(text.replace("₹", "").replace(",", "").strip())
+    elif not entities.get("amount"):
+        # During a pending add-expense clarification, accept a standalone
+        # numeric token in a comma-separated reply such as "180, yesterday, UPI".
+        # Date components are excluded by the surrounding separator checks.
+        standalone_amount = re.search(
+            r"(?<![\w./-])(?:₹\s*)?([\d][\d,]*(?:\.\d{1,2})?)(?![\w./-])",
+            text
+        )
+        if standalone_amount:
+            raw_amount = standalone_amount.group(1)
+            entities["amount"] = float(raw_amount.replace(",", ""))
 
     # Resolve category names from this user's configured categories.
     try:
