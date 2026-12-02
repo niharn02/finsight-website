@@ -4351,7 +4351,7 @@ def supervisor_node(state: FinSightState):
     previous_intent = state.get("intent")
     previous_entities = (state.get("entities") or {}).copy()
     period_followup = re.fullmatch(
-        r"\s*(?:(?:and|what about|how about)\s+)?"
+        r"\s*(?:and\s+)?(?:(?:what|how)\s+about\s+)?"
         r"(this month|last month|previous month|current month)"
         r"[?.!\s]*",
         latest_message,
@@ -4359,12 +4359,29 @@ def supervisor_node(state: FinSightState):
     )
 
     if previous_intent == "transaction_query" and period_followup:
+        from datetime import datetime, timedelta
+        from zoneinfo import ZoneInfo
+
         requested_period = period_followup.group(1).casefold()
-        previous_entities["period"] = (
-            "current_month"
-            if requested_period in ("this month", "current month")
-            else "last_month"
-        )
+        today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+        current_month_start = today.replace(day=1)
+
+        if requested_period in ("this month", "current month"):
+            # Use the current month through today's local date.
+            period_start = current_month_start
+            period_end = today
+            previous_entities["period"] = "current_month"
+        else:
+            # Resolve the complete previous calendar month.
+            period_end = current_month_start - timedelta(days=1)
+            period_start = period_end.replace(day=1)
+            previous_entities["period"] = "last_month"
+
+        # Replace, rather than retain, date boundaries from the old query.
+        # This is essential when the previous request used an explicit range.
+        previous_entities["start_date"] = period_start.strftime("%d-%m-%Y")
+        previous_entities["end_date"] = period_end.strftime("%d-%m-%Y")
+        previous_entities["period_label"] = period_start.strftime("%B %Y")
         previous_entities.setdefault("query_type", "list")
 
         print(
