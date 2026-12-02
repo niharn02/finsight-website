@@ -85,6 +85,9 @@ class FinSightState(TypedDict, total=False):
     # Detected user intent
     intent: str
 
+    # Independent read-only requests detected in one user message.
+    multi_requests: list[dict[str, Any]]
+
     # Extracted information
     entities: dict[str, Any]
 
@@ -195,6 +198,19 @@ class IntentResult(BaseModel):
         description=(
             "A short question to ask the user when clarification "
             "is necessary. Otherwise null."
+        )
+    )
+
+    multi_requests: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description=(
+            "When the user asks two or more independent questions in one "
+            "message, return one object per question. Each object must have "
+            "request (the standalone question text), intent (one of analytics, "
+            "transaction_query, or budget_query), and entities (the extracted "
+            "structured fields for that request). Return an empty list for "
+            "ordinary single-request messages. Never put add, edit, delete, "
+            "or budget-creation operations in this list."
         )
     )
 
@@ -519,7 +535,27 @@ Important rules:
 8. Ask a short clarification question when essential
    information is missing.
 
-Return the structured classification.
+MULTI-QUESTION HANDLING (MANDATORY):
+
+- Detect when one message contains two or more independent questions or requests.
+- Do not collapse separate questions into one primary intent.
+- For each independent request, populate multi_requests with:
+  - request: a concise standalone version of that question, preserving its period and filters.
+  - intent: analytics, transaction_query, or budget_query.
+  - entities: the correct structured entities for that specific request only.
+- Example: "How much did I spend last month, which category was highest, and show my UPI transactions?"
+  must produce three requests: an analytics total-spending request for last month;
+  an analytics category-rank request for last month; and a transaction_query
+  request for UPI transactions last month.
+- Each sub-request must retain its own date period, category, payment method,
+  amount and other filters. Do not leak filters from one question into another.
+- Only place read-only requests in multi_requests. If a message combines a
+  read-only question with adding, editing, deleting or creating/updating a budget,
+  do not execute the mutation as part of a multi-request batch. Ask the user to
+  handle the financial change separately through its normal approval workflow.
+- Return an empty multi_requests list when the user has made only one request.
+
+Return the structured classification, including multi_requests.
 
 Conversation context rules:
 
@@ -6212,9 +6248,60 @@ def supervisor_node(state: FinSightState):
             "messages": [AIMessage(content=response)],
         }
 
-    # Extract the intent and entities returned by the LLM.
+    # Extract the intent, entities and any independent requests returned by the LLM.
     detected_intent = result.intent
     detected_entities = dict(result.entities or {})
+
+    # Handle multiple independent questions as one read-only batch. A batch
+    # containing a write operation is deliberately stopped here so that it
+    # cannot bypass the existing confirmation and approval workflow.
+    raw_multi_requests = result.multi_requests or []
+    if len(raw_multi_requests) > 1:
+        allowed_multi_intents = {"analytics", "transaction_query", "budget_query"}
+        validated_multi_requests = []
+        unsupported_multi_intents = []
+
+        for item in raw_multi_requests[:5]:
+            if not isinstance(item, dict):
+                continue
+            sub_intent = str(item.get("intent", "")).strip()
+            sub_request = str(item.get("request", "")).strip()
+            sub_entities = item.get("entities", {})
+            if sub_intent not in allowed_multi_intents:
+                unsupported_multi_intents.append(sub_intent or "unknown")
+                continue
+            if not sub_request or not isinstance(sub_entities, dict):
+                continue
+            validated_multi_requests.append({
+                "intent": sub_intent,
+                "request": sub_request,
+                "entities": sub_entities,
+            })
+
+        if unsupported_multi_intents:
+            response = (
+                "I can answer multiple read-only questions together. "
+                "For safety, please ask any request to add, edit, delete, "
+                "or change a budget separately so I can confirm it with you."
+            )
+            return {
+                "multi_requests": [],
+                "needs_clarification": True,
+                "response": response,
+                "messages": [AIMessage(content=response)],
+            }
+
+        if len(validated_multi_requests) > 1:
+            print(
+                "[DEBUG] Multi-request batch classified:",
+                [item["intent"] for item in validated_multi_requests],
+                flush=True,
+            )
+            return {
+                "multi_requests": validated_multi_requests,
+                "needs_clarification": False,
+                "response": "",
+            }
     
     # Retrieve the latest user message.
     latest_message = get_latest_user_message(messages)
@@ -6639,6 +6726,7 @@ def supervisor_node(state: FinSightState):
 
     # Store the final classification and updated scenario state.
     updates = {
+    "multi_requests": [],
     "intent": detected_intent,
     "entities": detected_entities,
     "needs_clarification": needs_clarification,
@@ -9590,6 +9678,81 @@ def transaction_resolution_node(state: FinSightState):
     }
 
 
+def multi_intent_node(state: FinSightState):
+    """
+    Execute several independent read-only requests and combine their answers.
+
+    Each sub-request gets its own isolated state and original wording. This
+    prevents filters, intent values and extracted entities from leaking
+    between questions in the same user message.
+    """
+    requests = state.get("multi_requests") or []
+    response_sections = []
+
+    # Only these nodes are safe to combine without a separate approval flow.
+    read_only_handlers = {
+        "analytics": analytics_node,
+        "transaction_query": transaction_query_node,
+        "budget_query": budget_query_node,
+    }
+
+    for index, item in enumerate(requests, start=1):
+        intent = item.get("intent")
+        handler = read_only_handlers.get(intent)
+        if handler is None:
+            response_sections.append(
+                f"**Question {index}**\nThis request cannot be included in a read-only batch. "
+                "Please ask it separately."
+            )
+            continue
+
+        # Give the handler only its own request and extracted entities.
+        request_text = item.get("request", "")
+        isolated_state = {
+            **state,
+            "intent": intent,
+            "entities": dict(item.get("entities") or {}),
+            "messages": [HumanMessage(content=request_text)],
+            "multi_requests": [],
+            "needs_clarification": False,
+            "approval_status": "not_required",
+            "pending_operation": None,
+            "transaction_resolution_status": "not_required",
+            "matching_transactions": [],
+            "selected_transaction_id": None,
+            "selected_transaction": None,
+        }
+
+        try:
+            result = handler(isolated_state)
+            answer = str(result.get("response") or "").strip()
+            if not answer:
+                answer = "I couldn't retrieve a result for this question."
+        except Exception as error:
+            # Keep one failed query from preventing the remaining questions.
+            print(
+                "[MULTI-INTENT ERROR]",
+                intent,
+                type(error).__name__,
+                flush=True,
+            )
+            answer = "I couldn't retrieve this result just now. Please try this question separately."
+
+        response_sections.append(f"**Question {index}**\n{answer}")
+
+    response = "\n\n---\n\n".join(response_sections) or (
+        "I couldn't identify separate questions in that message. "
+        "Please try asking them again."
+    )
+
+    return {
+        "multi_requests": [],
+        "response": response,
+        "needs_clarification": False,
+        "messages": [AIMessage(content=response)],
+    }
+
+
 def route_after_supervisor(state: FinSightState):
     """
     Route the request based on its intent and transaction state.
@@ -9604,6 +9767,10 @@ def route_after_supervisor(state: FinSightState):
         and state.get("pending_operation")
     ):
         return "approval_response"
+
+    # Route a validated batch of independent read-only questions together.
+    if len(state.get("multi_requests") or []) > 1:
+        return "multi_intent"
 
     # If a transaction list is awaiting selection, resolve the reply.
     if state.get("transaction_resolution_status") == "needs_selection":
@@ -9794,6 +9961,7 @@ def build_chatbot_graph():
 
     # Register the remaining graph nodes.
     workflow.add_node("supervisor", supervisor_node)
+    workflow.add_node("multi_intent", multi_intent_node)
     workflow.add_node("general_response", general_response_node)
     workflow.add_node("analytics", analytics_node)
     workflow.add_node("transaction_search", transaction_search_node)
@@ -9902,6 +10070,7 @@ def build_chatbot_graph():
         route_after_supervisor,
         {
             "approval_response": "approval_response",
+            "multi_intent": "multi_intent",
             "transaction_query": "transaction_query",
             "transaction_search": "transaction_search",
             "transaction_resolution": "transaction_resolution",
@@ -9919,6 +10088,9 @@ def build_chatbot_graph():
 
     # End the turn after generating a general conversational response.
     workflow.add_edge("general_response", END)
+
+    # End the turn after the multi-request node combines read-only results.
+    workflow.add_edge("multi_intent", END)
 
     # End the workflow after completing the spending analysis.
     workflow.add_edge("analytics", END)
