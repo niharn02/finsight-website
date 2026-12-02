@@ -833,6 +833,121 @@ def analytics_node(state: FinSightState):
     period_label = entities.get("period_label")
 
 
+    # Return a month-by-month summary for requests covering multiple
+    # completed months. Each month is calculated independently so the
+    # response does not combine several months into one misleading total.
+    if analytics_type == "multi_month_summary":
+        try:
+            from datetime import datetime, timedelta
+
+            # Parse the requested range and walk through each calendar month.
+            range_start = datetime.strptime(start_date, "%d-%m-%Y").date()
+            range_end = datetime.strptime(end_date, "%d-%m-%Y").date()
+            month_cursor = range_start.replace(day=1)
+            monthly_results = []
+
+            while month_cursor <= range_end:
+                if month_cursor.month == 12:
+                    next_month = month_cursor.replace(
+                        year=month_cursor.year + 1, month=1
+                    )
+                else:
+                    next_month = month_cursor.replace(
+                        month=month_cursor.month + 1
+                    )
+                month_end = min(next_month - timedelta(days=1), range_end)
+                month_start = max(month_cursor, range_start)
+                month_start_text = month_start.strftime("%d-%m-%Y")
+                month_end_text = month_end.strftime("%d-%m-%Y")
+                month_label = month_cursor.strftime("%B %Y")
+
+                # Reuse the established analytics functions for every month.
+                summary = get_spending_summary(
+                    month_start_text, month_end_text
+                )
+                category_result = get_category_analysis(
+                    month_start_text, month_end_text
+                )
+                monthly_results.append({
+                    "label": month_label,
+                    "summary": summary,
+                    "categories": category_result.get("categories", [])
+                })
+                month_cursor = next_month
+
+            # Build a month-by-month overview and month-over-month movement.
+            lines = [
+                f"**Monthly Spending Analysis — {period_label}**",
+                "",
+                "| Month | Total spending | Transactions | Days with spending |",
+                "|---|---:|---:|---:|"
+            ]
+            for item in monthly_results:
+                summary = item["summary"]
+                lines.append(
+                    f"| {item['label']} | "
+                    f"₹{summary['total_spending']:,.2f} | "
+                    f"{summary['transaction_count']} | "
+                    f"{summary['spending_days']} |"
+                )
+
+            lines.extend(["", "**Month-by-month category breakdown**"])
+            previous_total = None
+            for item in monthly_results:
+                summary = item["summary"]
+                total = float(summary["total_spending"] or 0)
+                lines.extend(["", f"**{item['label']}**"])
+
+                if item["categories"]:
+                    for category in item["categories"]:
+                        lines.append(
+                            f"- **{category['category_name']}:** "
+                            f"₹{float(category['total_spending']):,.2f} "
+                            f"({float(category['percentage']):.2f}%)"
+                        )
+                else:
+                    lines.append("- No expenses were recorded.")
+
+                if previous_total is not None:
+                    difference = total - previous_total
+                    if difference > 0:
+                        movement = "increased"
+                    elif difference < 0:
+                        movement = "decreased"
+                    else:
+                        movement = "remained unchanged"
+                    lines.append(
+                        f"- **Compared with the previous month:** "
+                        f"Spending {movement} by ₹{abs(difference):,.2f}."
+                    )
+                previous_total = total
+
+            if monthly_results:
+                highest = max(
+                    monthly_results,
+                    key=lambda item: float(
+                        item["summary"]["total_spending"] or 0
+                    )
+                )
+                lines.extend([
+                    "",
+                    f"**Highest-spending month:** {highest['label']} "
+                    f"(₹{float(highest['summary']['total_spending']):,.2f})"
+                ])
+
+            response = "\\n".join(lines)
+        except Exception as error:
+            print("[MULTI-MONTH ANALYSIS ERROR]", str(error), flush=True)
+            response = (
+                "I couldn't retrieve your multi-month spending analysis. "
+                "Please try again."
+            )
+        return {
+            "response": response,
+            "messages": [AIMessage(content=response)],
+            "needs_clarification": False
+        }
+
     # Return both monthly totals/category analysis and the weekly breakdown
     # when the user asks for "monthly and weekly analysis" together.
     if analytics_type == "monthly_weekly_summary":
@@ -2996,6 +3111,65 @@ def resolve_analytics_period_followup(
         result["budget_month"] = start.strftime("%m-%Y")
 
     return result
+
+def detect_multi_month_summary_request(message, today=None):
+    """Resolve monthly-analysis requests to the last N completed months."""
+    from datetime import date, datetime, timedelta
+
+    # Use the India-local date unless a test supplies a fixed date.
+    if today is None:
+        from zoneinfo import ZoneInfo
+        today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+
+    text = str(message or "").strip().casefold()
+
+    # Require an explicit monthly-analysis request and a "last N months" range.
+    if not re.search(
+        r"\\bmonthly\\b.*\\b(?:analysis|summary|breakdown)\\b|"
+        r"\\b(?:analysis|summary|breakdown)\\b.*\\bmonthly\\b",
+        text,
+    ):
+        return None
+
+    match = re.search(
+        r"\\blast\\s+(\\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\\s+months?\\b",
+        text,
+    )
+    if not match:
+        return None
+
+    count_words = {
+        "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+        "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+    }
+    raw_count = match.group(1)
+    count = count_words.get(
+        raw_count, int(raw_count) if raw_count.isdigit() else 3
+    )
+    count = max(1, min(count, 24))
+
+    # Start at the first day of the month N months before the current month.
+    current_month_start = today.replace(day=1)
+    start_index = (
+        current_month_start.year * 12
+        + current_month_start.month - 1
+        - count
+    )
+    start_year, start_month_zero = divmod(start_index, 12)
+    start = date(start_year, start_month_zero + 1, 1)
+
+    # End on the final day of the previous completed month.
+    end = current_month_start - timedelta(days=1)
+
+    return {
+        "analytics_type": "multi_month_summary",
+        "start_date": start.strftime("%d-%m-%Y"),
+        "end_date": end.strftime("%d-%m-%Y"),
+        "period_label": (
+            f"{start.strftime('%B %Y')} – {end.strftime('%B %Y')}"
+        ),
+    }
+
 
 def detect_period_analytics_request(message):
     """Detect deterministic, single-period spending analytics requests."""
@@ -5549,6 +5723,31 @@ def supervisor_node(state: FinSightState):
 
 
     
+    # Detect multi-month monthly analysis before the generic period parser.
+    # This returns separate monthly totals and category breakdowns.
+    multi_month_request = detect_multi_month_summary_request(latest_message)
+    if multi_month_request:
+        print(
+            "[DEBUG] Multi-month spending analysis detected:",
+            multi_month_request,
+            flush=True
+        )
+        return {
+            "intent": "analytics",
+            "entities": multi_month_request,
+            "conversation_context": {
+                "active_topic": "multi_month_spending_analysis",
+                "intent": "multi_month_summary",
+                "period": {
+                    "start_date": multi_month_request["start_date"],
+                    "end_date": multi_month_request["end_date"],
+                    "period_label": multi_month_request["period_label"]
+                }
+            },
+            "needs_clarification": False,
+            "response": ""
+        }
+
     # --------------------------------------------------
     # Detect generic spending summaries only after category-specific
     # requests have been checked, so "spend on Food" is not mistaken
