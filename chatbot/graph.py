@@ -4360,11 +4360,12 @@ def supervisor_node(state: FinSightState):
     # The payment method is the only filter changed; the previous date,
     # category, amount and transaction-name filters remain active.
     payment_followup = re.fullmatch(
-        r"\s*(?:(?:and|what about|how about)\s+)?"
+        r"\s*(?:and\s+)?(?:(?:what|how)\s+about\s+)?"
         r"(?:(?:my\s+)?transactions?\s+)?"
         r"(?:(?:done\s+)?(?:using|with|via|paid\s+with)\s+)?"
         r"(?:the\s+)?"
         r"([A-Za-z][A-Za-z0-9 &_-]*?)"
+        r"(?:\s+transactions?)?"
         r"[?.!\s]*",
         latest_message,
         re.IGNORECASE
