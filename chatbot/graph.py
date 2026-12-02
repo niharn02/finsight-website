@@ -4699,6 +4699,81 @@ def supervisor_node(state: FinSightState):
     latest_message = get_latest_user_message(messages)
 
     # --------------------------------------------------
+    # Give an explicitly named category priority over generic total spending.
+    # --------------------------------------------------
+    # Phrases such as "How much have I spent on Transport?" also contain
+    # "how much have I spent", which the generic total-spending detector sees.
+    # Resolve the category first so the analytics node applies its category ID.
+    requested_category = detect_analytics_category(latest_message)
+    category_total_question = bool(re.search(
+        r"\b(?:how\s+much\s+(?:have|did)\s+i\s+spent?|"
+        r"what\s+did\s+i\s+spend|"
+        r"show\s+(?:me\s+)?(?:my\s+)?)\b",
+        latest_message,
+        re.IGNORECASE,
+    ))
+
+    if requested_category and category_total_question:
+        try:
+            # Use the shared date resolver; an omitted period defaults to
+            # the current calendar month in the Asia/Kolkata timezone.
+            category_start, category_end = _resolve_analytics_period(
+                latest_message
+            )
+            category_period_label = (
+                category_start.strftime("%B %Y")
+                if category_start.month == category_end.month
+                and category_start.year == category_end.year
+                else (
+                    f"{category_start.strftime('%d %b %Y')} – "
+                    f"{category_end.strftime('%d %b %Y')}"
+                )
+            )
+        except ValueError:
+            response = (
+                "I couldn't understand the date range. "
+                "Please provide a valid period."
+            )
+            return {
+                "intent": "analytics",
+                "entities": {},
+                "needs_clarification": True,
+                "response": response,
+                "messages": [AIMessage(content=response)],
+            }
+
+        category_request = {
+            "analytics_type": "category_spending",
+            "category_name": requested_category,
+            "start_date": category_start.strftime("%d-%m-%Y"),
+            "end_date": category_end.strftime("%d-%m-%Y"),
+            "period_label": category_period_label,
+        }
+
+        print(
+            "[DEBUG] Category-specific total spending request detected:",
+            category_request,
+            flush=True,
+        )
+
+        return {
+            "intent": "analytics",
+            "entities": category_request,
+            "conversation_context": {
+                "active_topic": "spending_analysis",
+                "intent": "category_spending",
+                "category": requested_category,
+                "period": {
+                    "start_date": category_request["start_date"],
+                    "end_date": category_request["end_date"],
+                    "period_label": category_period_label,
+                },
+            },
+            "needs_clarification": False,
+            "response": "",
+        }
+
+    # --------------------------------------------------
     # Resolve straightforward transaction-count questions deterministically.
     # --------------------------------------------------
     # Counting is a read-only database operation. Handle common natural
