@@ -2451,21 +2451,27 @@ def _extract_payment_method_filter(message):
 
 
 def detect_transaction_filter_request(message, today=None):
-    """Parse common transaction payment and amount filters without LLM inference."""
+    """Parse common transaction filters, including date-only requests, without an LLM."""
+    from datetime import date, datetime, timedelta
+    from zoneinfo import ZoneInfo
+
     text = str(message or "").strip()
     if not re.search(r"\b(?:show|find|list|display|get)\b", text, re.IGNORECASE):
         return None
     if not re.search(r"\b(?:transactions?|expenses?)\b", text, re.IGNORECASE):
         return None
+    if today is None:
+        today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+
     entities = {"query_type": "list", "period": "all"}
     lowered = text.casefold()
     payment_method = _extract_payment_method_filter(text)
     if payment_method:
         entities["payment_method"] = payment_method
+
     threshold_match = re.search(
         r"\b(above|over|greater\s+than|more\s+than|at\s+least|below|under|less\s+than|at\s+most)\s+"
-        r"(?:₹|rs\.?\s*)?([\d,]+(?:\.\d{1,2})?)",
-        lowered,
+        r"(?:₹|rs\.?\s*)?([\d,]+(?:\.\d{1,2})?)", lowered
     )
     if threshold_match:
         comparator = threshold_match.group(1)
@@ -2475,78 +2481,145 @@ def detect_transaction_filter_request(message, today=None):
             entities["amount_min_exclusive"] = comparator != "at least"
         else:
             entities["max_amount"] = amount
-            entities["amount_max_exclusive"] = comparator not in ("at most",)
-    if not any(key in entities for key in ("payment_method", "min_amount", "max_amount")):
+            entities["amount_max_exclusive"] = comparator != "at most"
+
+    # Support a single date even when no payment or amount filter is specified.
+    target_date = None
+    if re.search(r"\bday\s+before\s+yesterday\b", lowered):
+        target_date = today - timedelta(days=2)
+    elif re.search(r"\byesterday\b", lowered):
+        target_date = today - timedelta(days=1)
+    elif re.search(r"\btoday\b", lowered):
+        target_date = today
+    else:
+        date_match = re.search(r"\b(\d{1,2})[-/](\d{1,2})[-/](\d{4})\b", text)
+        if date_match:
+            try:
+                day, month, year = map(int, date_match.groups())
+                target_date = date(year, month, day)
+            except ValueError:
+                return None
+
+    if target_date:
+        entities["start_date"] = target_date.strftime("%d-%m-%Y")
+        entities["end_date"] = target_date.strftime("%d-%m-%Y")
+        entities["period_label"] = target_date.strftime("%d %B %Y")
+
+    if not any(key in entities for key in (
+        "payment_method", "min_amount", "max_amount", "start_date", "end_date"
+    )):
         return None
-    start, end = _resolve_analytics_period(text, today=today)
-    entities["start_date"] = start.strftime("%d-%m-%Y")
-    entities["end_date"] = end.strftime("%d-%m-%Y")
-    entities["period_label"] = start.strftime("%B %Y") if (start.year, start.month) == (end.year, end.month) else f"{start.strftime('%d %b %Y')} – {end.strftime('%d %b %Y')}"
+
+    if not target_date:
+        start_date, end_date = _resolve_analytics_period(text, today=today)
+        entities["start_date"] = start_date.strftime("%d-%m-%Y")
+        entities["end_date"] = end_date.strftime("%d-%m-%Y")
+        entities["period_label"] = (
+            start_date.strftime("%B %Y")
+            if (start_date.year, start_date.month) == (end_date.year, end_date.month)
+            else f"{start_date.strftime('%d %b %Y')} – {end_date.strftime('%d %b %Y')}"
+        )
     return entities
 
-
 def _parse_add_expense_details(message, existing=None):
-    """Extract an expense request or its short date/payment clarification."""
+    """Extract new expense fields and merge short clarification replies safely."""
     from datetime import datetime, timedelta
     from zoneinfo import ZoneInfo
+
     entities = dict(existing or {})
     text = str(message or "").strip()
     lowered = text.casefold()
     today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
-    if re.search(r"\btoday\b", lowered):
-        entities["expense_date"] = today.strftime("%d-%m-%Y")
-    elif re.search(r"\bday\s+before\s+yesterday\b", lowered):
+
+    # Resolve dates from the original request or a short reply such as "yesterday".
+    if re.search(r"\bday\s+before\s+yesterday\b", lowered):
         entities["expense_date"] = (today - timedelta(days=2)).strftime("%d-%m-%Y")
     elif re.search(r"\byesterday\b", lowered):
         entities["expense_date"] = (today - timedelta(days=1)).strftime("%d-%m-%Y")
+    elif re.search(r"\btoday\b", lowered):
+        entities["expense_date"] = today.strftime("%d-%m-%Y")
     else:
         date_match = re.search(r"\b(\d{1,2})[-/](\d{1,2})[-/](\d{4})\b", text)
         if date_match:
             day, month, year = map(int, date_match.groups())
             entities["expense_date"] = datetime(year, month, day).strftime("%d-%m-%Y")
-    payment_match = re.search(
-        r"\b(upi|credit\s+card|debit\s+card|net\s+banking|cash|card)\b", lowered
-    )
-    if payment_match:
-        raw_method = payment_match.group(1)
-        entities["payment_method"] = {
-            "upi": "UPI", "credit card": "Credit Card", "debit card": "Debit Card",
-            "net banking": "Net Banking", "cash": "Cash", "card": "Card",
-        }[raw_method]
-    if re.search(r"\b(?:add|record|log|save)\b", lowered):
-        amount_match = re.search(r"(?:₹|rs\.?\s*)?([\d][\d,]*(?:\.\d{1,2})?)", text, re.IGNORECASE)
-        try:
-            categories = get_categories()
-        except Exception:
-            categories = []
-        category_matches = [
-            str(item.get("category_name") or "")
-            for item in categories
-            if item.get("category_name") and re.search(
-                r"(?<![A-Za-z0-9_])" + re.escape(str(item["category_name"])) + r"(?![A-Za-z0-9_])",
-                text, re.IGNORECASE
-            )
-        ]
-        if amount_match and category_matches:
-            category_name = max(category_matches, key=len)
-            entities["amount"] = float(amount_match.group(1).replace(",", ""))
-            entities["category"] = category_name
-            remainder = text[amount_match.end():]
-            category_position = re.search(
-                r"\b(?:under|in|category)\s+" + re.escape(category_name) + r"\b",
-                remainder, re.IGNORECASE
-            )
-            if category_position:
-                expense_name = remainder[:category_position.start()]
-                expense_name = re.sub(r"^\s*(?:for|on|a|an|the)\s+", "", expense_name, flags=re.IGNORECASE)
-                expense_name = re.sub(
-                    r"\b(?:today|yesterday|tomorrow|\d{1,2}[-/]\d{1,2}[-/]\d{4})\b",
-                    "", expense_name, flags=re.IGNORECASE
-                ).strip(" .,:;-")
-                if expense_name:
-                    entities["expense_name"] = normalize_expense_name(expense_name)
-    return entities
 
+    # Accept every payment label currently exposed by FinSight's transaction form.
+    payment_pattern = (
+        r"\b(upi|credit\s+card|debit\s+card|internet\s+banking|"
+        r"net\s+banking|bank\s+transfer|online\s+banking|cash|card)\b"
+    )
+    payment_match = re.search(payment_pattern, lowered)
+    if payment_match:
+        raw_method = re.sub(r"\s+", " ", payment_match.group(1).casefold())
+        entities["payment_method"] = {
+            "upi": "UPI", "credit card": "Credit Card",
+            "debit card": "Debit Card", "internet banking": "Internet Banking",
+            "net banking": "Internet Banking", "bank transfer": "Internet Banking",
+            "online banking": "Internet Banking", "cash": "Cash", "card": "Card",
+        }[raw_method]
+
+    # Capture currency-prefixed or explicitly labelled amounts.
+    amount_match = re.search(
+        r"(?:₹|rs\.?\s*)([\d][\d,]*(?:\.\d{1,2})?)"
+        r"|\bamount\s*(?:is|of|=|:)?\s*([\d][\d,]*(?:\.\d{1,2})?)",
+        text, re.IGNORECASE
+    )
+    if amount_match:
+        raw_amount = next((group for group in amount_match.groups() if group), None)
+        if raw_amount:
+            entities["amount"] = float(raw_amount.replace(",", ""))
+    elif not entities.get("amount") and re.fullmatch(r"(?:₹\s*)?[\d][\d,]*(?:\.\d{1,2})?", text):
+        # A standalone number is an amount only during an active add-expense clarification.
+        entities["amount"] = float(text.replace("₹", "").replace(",", "").strip())
+
+    # Resolve category names from this user's configured categories.
+    try:
+        categories = get_categories()
+    except Exception:
+        categories = []
+    category_matches = [
+        str(item.get("category_name") or "")
+        for item in categories
+        if item.get("category_name") and re.search(
+            r"(?<![A-Za-z0-9_])" + re.escape(str(item["category_name"])) + r"(?![A-Za-z0-9_])",
+            text, re.IGNORECASE
+        )
+    ]
+    matched_category = max(category_matches, key=len) if category_matches else None
+    if matched_category:
+        entities["category"] = matched_category
+
+    # Infer a missing name after removing date, amount, payment and category values.
+    if not entities.get("expense_name"):
+        candidate = text
+        candidate = re.sub(
+            r"(?:₹|rs\.?\s*)[\d][\d,]*(?:\.\d{1,2})?"
+            r"|\bamount\s*(?:is|of|=|:)?\s*[\d][\d,]*(?:\.\d{1,2})?",
+            " ", candidate, flags=re.IGNORECASE
+        )
+        candidate = re.sub(
+            r"\b(?:day\s+before\s+yesterday|yesterday|today|tomorrow|"
+            r"\d{1,2}[-/]\d{1,2}[-/]\d{4})\b",
+            " ", candidate, flags=re.IGNORECASE
+        )
+        candidate = re.sub(payment_pattern, " ", candidate, flags=re.IGNORECASE)
+        if matched_category:
+            candidate = re.sub(
+                r"(?<![A-Za-z0-9_])" + re.escape(matched_category) + r"(?![A-Za-z0-9_])",
+                " ", candidate, flags=re.IGNORECASE
+            )
+        candidate = re.sub(
+            r"\b(?:add|record|log|save|a|an|the|expense|transaction|purchase|"
+            r"paid|pay|using|via|with|by|payment|method|category|under|in|for|"
+            r"on|today|yesterday|tomorrow|amount)\b",
+            " ", candidate, flags=re.IGNORECASE
+        )
+        candidate = re.sub(r"\s+", " ", candidate).strip(" .,:;—-")
+        if candidate:
+            entities["expense_name"] = normalize_expense_name(candidate)
+
+    return entities
 
 def _missing_expense_fields(entities):
     """Return the required expense details still missing before proposal."""
@@ -5545,11 +5618,12 @@ def supervisor_node(state: FinSightState):
             "messages": [AIMessage(content=response)],
         }
 
-    # Parse a new expense request deterministically whenever amount and category
-    # are present. The graph's explicit approval workflow remains mandatory.
+    # Parse new expense requests deterministically and ask only for missing fields.
     if re.search(r"\b(?:add|record|log|save)\b", latest_message, re.IGNORECASE):
         expense_entities = _parse_add_expense_details(latest_message)
-        if expense_entities.get("amount") is not None and expense_entities.get("category"):
+        if any(expense_entities.get(field) for field in (
+            "expense_name", "amount", "category", "expense_date", "payment_method"
+        )):
             missing = _missing_expense_fields(expense_entities)
             if missing:
                 response = "What " + " and ".join(missing) + " should I use for this expense?"
