@@ -2870,20 +2870,40 @@ def detect_transaction_filter_request(message, today=None):
         text,
         re.IGNORECASE,
     )
+    # Also accept "find my latest grocery expense" where "latest" comes
+    # before the merchant/expense name rather than after a search verb.
+    if not name_match:
+        name_match = re.search(
+            r"\b(?:latest|most\s+recent)\s+(.+?)\s+(?:expense|transaction|purchase)\b",
+            text,
+            re.IGNORECASE,
+        )
+
     if name_match and "category_name" not in entities:
         candidate_name = name_match.group(1).strip(" .,!?:;")
-        candidate_name = re.sub(r"^(?:the|my|all|latest|recent)\s+", "", candidate_name, flags=re.IGNORECASE)
+        candidate_name = re.sub(
+            r"^(?:(?:the|my|all|latest|recent)\s+)+",
+            "",
+            candidate_name,
+            flags=re.IGNORECASE,
+        )
         candidate_name = re.sub(
             r"\s+(?:for|from|in|during)\s+(?:this|last|current|previous)\s+(?:month|week|year)$",
             "",
             candidate_name,
             flags=re.IGNORECASE,
         ).strip()
-        if candidate_name and candidate_name.casefold() not in {"all", "my", "recent", "latest"}:
+        if candidate_name and candidate_name.casefold() not in {
+            "all", "my", "recent", "latest", "expenses", "transactions"
+        }:
             entities["expense_name"] = candidate_name
 
-    # "Latest grocery expense" is a latest-record lookup with a name filter.
-    if re.search(r"\b(?:latest|most recent|last)\b", lowered):
+    # Only explicit recency language selects the latest matching record.
+    # Do not confuse "last month" with "last transaction".
+    if re.search(
+        r"\b(?:latest|most\s+recent|last\s+(?:expense|transaction|purchase))\b",
+        lowered,
+    ):
         entities["query_type"] = "last"
         entities["limit"] = 1
 
