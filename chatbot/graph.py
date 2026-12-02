@@ -6479,11 +6479,41 @@ def supervisor_node(state: FinSightState):
     # Resolve current-vs-previous-month comparisons before generic summaries.
     # This supports natural wording such as "compare my spendings for this
     # month and the previous month", with an optional category filter.
-    if re.search(r"\\b(?:compare|comparison|versus|vs\\.?)\\b", latest_message, re.IGNORECASE):
+    if re.search(r"\b(?:compare|comparison|versus|vs\.?|compared\s+with|compared\s+to)\b", latest_message, re.IGNORECASE):
         relative_month_comparison = detect_relative_analytics_months(
             latest_message,
             is_analytics_followup=is_analytics_followup
         )
+
+        # Also support a comparison between the current month and one
+        # explicitly named month, e.g. "Did spending increase vs October?"
+        if not relative_month_comparison:
+            named_month_match = re.search(
+                r"\b(?:compared\s+with|compared\s+to|versus|vs\.?|against)\s+"
+                r"(january|february|march|april|may|june|july|august|"
+                r"september|october|november|december|jan|feb|mar|apr|"
+                r"jun|jul|aug|sep|oct|nov|dec)(?:\s+(20\d{2}))?\b",
+                latest_message,
+                re.IGNORECASE,
+            )
+            if named_month_match:
+                from datetime import datetime
+                from zoneinfo import ZoneInfo
+                today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+                month_number = {
+                    "jan": 1, "january": 1, "feb": 2, "february": 2,
+                    "mar": 3, "march": 3, "apr": 4, "april": 4,
+                    "may": 5, "jun": 6, "june": 6, "jul": 7, "july": 7,
+                    "aug": 8, "august": 8, "sep": 9, "sept": 9,
+                    "september": 9, "oct": 10, "october": 10,
+                    "nov": 11, "november": 11, "dec": 12, "december": 12,
+                }[named_month_match.group(1).casefold()]
+                named_year = int(named_month_match.group(2) or today.year)
+                relative_month_comparison = {
+                    "current_month": today.strftime("%m-%Y"),
+                    "previous_month": f"{month_number:02d}-{named_year:04d}",
+                }
+
         if relative_month_comparison:
             requested_category = detect_analytics_category(latest_message)
             relative_month_comparison["category_name"] = requested_category
@@ -6511,11 +6541,50 @@ def supervisor_node(state: FinSightState):
         return {"intent": "analytics", "entities": highest_month_request,
                 "needs_clarification": False, "response": ""}
 
+    # Continue a category-share conversation when the user says
+    # "and what about Food?" after asking about another category's share.
+    previous_entities_for_share = state.get("entities") or {}
+    previous_share_topic = (
+        previous_entities_for_share.get("analytics_type") == "category_share"
+        or (state.get("conversation_context") or {}).get("active_topic") == "category_share"
+    )
+    followup_category = detect_analytics_category(latest_message)
+    if previous_share_topic and followup_category:
+        share_request = {
+            "analytics_type": "category_share",
+            "category_name": followup_category,
+            "start_date": previous_entities_for_share.get("start_date"),
+            "end_date": previous_entities_for_share.get("end_date"),
+            "period_label": previous_entities_for_share.get("period_label"),
+        }
+        if not share_request["start_date"] or not share_request["end_date"]:
+            share_request.update(detect_category_share_request(
+                f"What percentage of my spending went towards {followup_category}?"
+            ) or {})
+        return {
+            "intent": "analytics",
+            "entities": share_request,
+            "conversation_context": {
+                "active_topic": "category_share",
+                "category": followup_category,
+            },
+            "needs_clarification": False,
+            "response": ""
+        }
+
     # Resolve a single category's percentage share against the user's categories.
     category_share_request = detect_category_share_request(latest_message)
     if category_share_request:
-        return {"intent": "analytics", "entities": category_share_request,
-                "needs_clarification": False, "response": ""}
+        return {
+            "intent": "analytics",
+            "entities": category_share_request,
+            "conversation_context": {
+                "active_topic": "category_share",
+                "category": category_share_request["category_name"],
+            },
+            "needs_clarification": False,
+            "response": ""
+        }
 
     # Parse payment-method and amount-threshold transaction filters deterministically.
     transaction_filter_request = detect_transaction_filter_request(latest_message)
