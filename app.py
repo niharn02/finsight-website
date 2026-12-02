@@ -227,6 +227,7 @@ def public_page(page_name):
     allowed_pages = {
         "sign_in.html", "create_account.html", "terms_of_service.html",
         "privacy_policy.html", "security.html", "admin_access.html",
+        "index.html",
     }
     if page_name not in allowed_pages:
         return jsonify(status="error", message="Not found"), 404
