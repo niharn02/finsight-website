@@ -3904,22 +3904,36 @@ def route_after_safety_guard(state: FinSightState):
 
 
 def normalize_payment_method(value: str) -> str | None:
-    """Return the canonical label for a supported payment method.
+    """Normalize common payment labels while preserving valid custom labels.
 
-    Matching is case-insensitive, but the stored/displayed value always uses
-    the exact label offered by the FinSight payment-method selector.
+    The chatbot must accept the same methods as FinSight's transaction form,
+    including Credit Card, Debit Card and Internet Banking. Existing records
+    may also contain other non-empty labels, so do not reject them merely
+    because they are not part of a hard-coded list.
     """
     if not isinstance(value, str):
+        return None
+
+    cleaned_value = value.strip()
+    if not cleaned_value:
         return None
 
     supported_methods = {
         "upi": "UPI",
         "card": "Card",
         "cash": "Cash",
-        "bank transfer": "Bank transfer",
+        "bank transfer": "Internet Banking",
+        "internet banking": "Internet Banking",
+        "net banking": "Internet Banking",
+        "online banking": "Internet Banking",
+        "credit card": "Credit Card",
+        "credit": "Credit Card",
+        "debit card": "Debit Card",
+        "debit": "Debit Card",
     }
 
-    return supported_methods.get(value.strip().casefold())
+    # Return a familiar canonical label, or retain a non-empty custom label.
+    return supported_methods.get(cleaned_value.casefold(), cleaned_value)
 
 
 def normalize_expense_name(value: str) -> str:
