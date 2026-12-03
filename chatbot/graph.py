@@ -6909,6 +6909,38 @@ def supervisor_node(state: FinSightState):
         }
 
     # Detect straightforward budget queries without calling Groq.
+    # Resolve short follow-ups against the previous budget question.
+    # "And which ones are exceeded?" refers to the same budget month.
+    previous_budget_entities = state.get("entities", {}) or {}
+    is_budget_followup = (
+        state.get("intent") == "budget_query"
+        and re.fullmatch(
+            r"\\s*(?:(?:and|also|then)\\s+)?"
+            r"(?:which|what)\\s+(?:ones|categories|budgets)\\s+"
+            r"(?:are\\s+)?(?:already\\s+)?"
+            r"(?:exceeded|over\\s+budget|overspent)"
+            r"[?.!\\s]*",
+            latest_message,
+            re.IGNORECASE,
+        )
+    )
+    if is_budget_followup:
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+        return {
+            "intent": "budget_query",
+            "entities": {
+                "query_type": "exceeded_categories",
+                "budget_month": (
+                    previous_budget_entities.get("budget_month")
+                    or today.strftime("%m-%Y")
+                ),
+            },
+            "needs_clarification": False,
+            "response": "",
+        }
+
     budget_query_type = detect_simple_budget_query(latest_message)
 
     if budget_query_type:
@@ -7817,8 +7849,9 @@ def budget_query_node(state: FinSightState):
         if query_type == "exceeded_categories":
             exceeded = [
                 item for item in category_allocations
-                if item.get("status") == "overspent"
-                and float(item.get("budget_amount") or 0) > 0
+                float(item.get("budget_amount") or 0) > 0
+                and float(item.get("total_spending") or 0)
+                > float(item.get("budget_amount") or 0) + 0.005
             ]
             if exceeded:
                 lines = [f"**Categories Over Budget — {budget_label}**", ""]
@@ -9784,40 +9817,9 @@ def edit_preparation_node(state: FinSightState):
         ]
     )
 
-    # If the supplied value matches the existing value, explain that clearly
-    # and reset the edit-field input so the user can choose another field.
+    # If the submitted values produce no actual change, keep the response
+    # focused on the next step. Do not list unchanged fields as user-requested edits.
     if not changed_fields and attempted_fields:
-        field_labels = {
-            "expense_name": "expense name",
-            "amount": "amount",
-            "category": "category",
-            "expense_date": "date",
-            "payment_method": "payment method",
-            "notes": "notes"
-        }
-
-        same_value_details = []
-        for field in attempted_fields:
-            if field == "category":
-                current_value = next(
-                    (
-                        category["category_name"]
-                        for category in get_categories()
-                        if category["category_id"] == original["category_id"]
-                    ),
-                    "the current category"
-                )
-            elif field == "amount":
-                current_value = f"₹{float(original['amount']):,.2f}"
-            else:
-                current_value = original.get(field) or "empty"
-
-            same_value_details.append(
-                f"The {field_labels[field]} is already {current_value}. "
-                "No change is needed."
-            )
-
-        # Clear only the attempted edit values; keep transaction context intact.
         reset_entities = entities.copy()
         reset_entities.pop("edit_field_submitted", None)
         reset_entities.pop("edit_fields_submitted", None)
@@ -9826,12 +9828,10 @@ def edit_preparation_node(state: FinSightState):
                 reset_entities.pop(entity_key, None)
 
         response = (
-            "\n".join(same_value_details)
-            + "\n\nWhat else would you like to change in this transaction?\n\n"
+            "What would you like to change in this transaction?\\n\\n"
             "You can change the expense name, amount, category, "
             "date, payment method or notes."
         )
-
         return {
             "entities": reset_entities,
             "response": response,
