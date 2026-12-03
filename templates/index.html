@@ -1890,8 +1890,8 @@ $('#an-presets').addEventListener('click',async e=>{const b=e.target.closest('[d
 async function syncTopFilterToTransactionRange(){
  const from=$('#tx-from').value,to=$('#tx-to').value;
  // Use the selected endpoint when only one date has been entered.
- const first=from||to,last=to||from;
- if(!first&&!last)return;
+ const first=from||DB_MIN_DATE,last=to||AN_END;
+ if(!from&&!to)return;
  const fd=new Date(first+'T00:00:00'),td=new Date(last+'T00:00:00');
  const sameMonth=fd.getFullYear()===td.getFullYear()&&fd.getMonth()===td.getMonth();
  const year=td.getFullYear(),month=sameMonth?td.getMonth():-1;
