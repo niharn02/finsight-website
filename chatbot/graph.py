@@ -7849,7 +7849,7 @@ def budget_query_node(state: FinSightState):
         if query_type == "exceeded_categories":
             exceeded = [
                 item for item in category_allocations
-                float(item.get("budget_amount") or 0) > 0
+                if float(item.get("budget_amount") or 0) > 0
                 and float(item.get("total_spending") or 0)
                 > float(item.get("budget_amount") or 0) + 0.005
             ]
