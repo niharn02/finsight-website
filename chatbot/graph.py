@@ -1119,7 +1119,7 @@ def analytics_node(state: FinSightState):
                 )
             if not weekly_result.get("weeks"):
                 lines.append("No weekly spending was recorded.")
-            response = "\\n".join(lines)
+            response = "\n".join(lines)
         except Exception as error:
             print("[MONTHLY + WEEKLY ANALYSIS ERROR]", str(error), flush=True)
             response = "I couldn't retrieve your monthly and weekly analysis. Please try again."
@@ -5707,11 +5707,11 @@ def supervisor_node(state: FinSightState):
     # Example: after "Show my UPI transactions for last month", a short
     # reply such as "and this month?" should change only the date range.
     transaction_period_match = re.fullmatch(
-        r"\\s*(?:(?:and|what about|how about)\\s+)?"
+        r"\s*(?:(?:and|what about|how about)\s+)?"
         r"(this month|current month|last month|previous month|"
         r"this week|current week|last week|previous week|"
         r"this year|current year|last year|previous year)"
-        r"[?.!\\s]*",
+        r"[?.!\s]*",
         latest_message,
         re.IGNORECASE,
     )
@@ -6915,11 +6915,11 @@ def supervisor_node(state: FinSightState):
     is_budget_followup = (
         state.get("intent") == "budget_query"
         and re.fullmatch(
-            r"\\s*(?:(?:and|also|then)\\s+)?"
-            r"(?:which|what)\\s+(?:ones|categories|budgets)\\s+"
-            r"(?:are\\s+)?(?:already\\s+)?"
-            r"(?:exceeded|over\\s+budget|overspent)"
-            r"[?.!\\s]*",
+            r"\s*(?:(?:and|also|then)\s+)?"
+            r"(?:which|what)\s+(?:ones|categories|budgets)\s+"
+            r"(?:are\s+)?(?:already\s+)?"
+            r"(?:exceeded|over\s+budget|overspent)"
+            r"[?.!\s]*",
             latest_message,
             re.IGNORECASE,
         )
@@ -9828,7 +9828,7 @@ def edit_preparation_node(state: FinSightState):
                 reset_entities.pop(entity_key, None)
 
         response = (
-            "What would you like to change in this transaction?\\n\\n"
+            "What would you like to change in this transaction?\n\n"
             "You can change the expense name, amount, category, "
             "date, payment method or notes."
         )
