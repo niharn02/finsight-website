@@ -1292,19 +1292,20 @@ function renderTx(){
 $('#tx-from').addEventListener('change',()=>{if($('#tx-to').value&&$('#tx-from').value>$('#tx-to').value)$('#tx-to').value=$('#tx-from').value;$('#tx-to').min=$('#tx-from').value;syncTopFilterToTransactionRange()});
 $('#tx-to').addEventListener('change',()=>{if($('#tx-from').value&&$('#tx-to').value<$('#tx-from').value)$('#tx-from').value=$('#tx-to').value;$('#tx-from').max=$('#tx-to').value;syncTopFilterToTransactionRange()});
 // Reset only the Transactions table controls; retain the shared top reporting period.
-$('#tx-reset').addEventListener('click',()=>{
- // Clear every control in the Transactions toolbar without changing the shared top reporting period.
+$('#tx-reset').addEventListener('click',async()=>{
+ // Clear every control in the Transactions toolbar.
  $('#tx-q').value='';
  $('#tx-cat').value='';
  $('#tx-pay').value='';
- $('#tx-from').value='';
- $('#tx-to').value='';
  $('#tx-sort').value='date-desc';
- // Clear any date-bound constraints left by previous selections.
+ // Remove date constraints, then restore the global period to the current month and year.
  $('#tx-from').removeAttribute('max');
  $('#tx-to').removeAttribute('min');
+ $('#mf-m').value=String(CURM);
+ $('#mf-y').value=String(ED.getFullYear());
  txPage=0;txAll=false;
- renderTx();
+ // applyMonth synchronizes both date inputs and reloads all views for the current month.
+ await applyMonth();
 });
 $('#tx-prev').addEventListener('click',()=>{txPage--;renderTx()});$('#tx-next').addEventListener('click',()=>{txPage++;renderTx()});$('#tx-all').addEventListener('click',()=>{txAll=!txAll;txPage=0;renderTx()});
 
