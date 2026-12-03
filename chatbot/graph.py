@@ -4799,16 +4799,10 @@ def supervisor_node(state: FinSightState):
             }
 
         # The user has answered Yes and is now providing the next edit.
-        # Remove the one-turn marker and let the normal intent extractor
-        # interpret the requested field/value from their message.
+        # Remove the follow-up marker, then allow the normal intent extractor
+        # below to identify the field and value in their latest message.
         if edit_followup_state == "awaiting_change_details":
             entities.pop("edit_followup_state", None)
-            return {
-                "intent": "edit_expense",
-                "entities": entities,
-                "needs_clarification": False,
-                "response": "",
-            }
 
     # Check whether a financial operation is awaiting approval.
     if (
