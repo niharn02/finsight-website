@@ -4734,53 +4734,73 @@ def supervisor_node(state: FinSightState):
     # Retrieve the existing conversation history.
     messages = state.get("messages", [])
 
-    # After rejecting an edit proposal, ask whether the user wants to make
-    # another change before ending the edit session.
+    # After rejecting an edit or add proposal, ask whether the user wants
+    # to make another change before ending that operation.
     entities = dict(state.get("entities") or {})
-    edit_followup_state = entities.get("edit_followup_state")
-    if state.get("intent") == "edit_expense" and edit_followup_state:
+    followup_kind = None
+    followup_state_key = None
+    if state.get("intent") == "edit_expense":
+        followup_kind = "edit"
+        followup_state_key = "edit_followup_state"
+    elif state.get("intent") == "add_expense":
+        followup_kind = "add"
+        followup_state_key = "add_followup_state"
+
+    followup_state = (
+        entities.get(followup_state_key)
+        if followup_state_key else None
+    )
+    if followup_kind and followup_state:
         latest_message = get_latest_user_message(messages)
         decision = classify_approval_response(latest_message)
 
-        if edit_followup_state == "awaiting_change_decision":
+        if followup_state == "awaiting_change_decision":
             if decision == "approved":
-                entities["edit_followup_state"] = "awaiting_change_details"
-                response = "What would you like to change in this transaction?"
+                entities[followup_state_key] = "awaiting_change_details"
+                response = (
+                    "What would you like to change in this transaction?"
+                    if followup_kind == "edit"
+                    else "What details would you like to change in this expense?"
+                )
                 return {
-                    "intent": "edit_expense",
+                    "intent": state.get("intent"),
                     "entities": entities,
                     "needs_clarification": True,
                     "response": response,
                     "messages": [AIMessage(content=response)],
                 }
 
-            if decision == "rejected":
-                entities.pop("edit_followup_state", None)
-                response = (
-                    "Okay. No further changes will be made. "
-                    "Your transaction remains as it was."
-                )
-                return {
-                    "intent": "edit_expense",
-                    "entities": entities,
-                    "selected_transaction": None,
-                    "selected_transaction_id": None,
-                    "needs_clarification": False,
-                    "response": response,
-                    "messages": [AIMessage(content=response)],
-                }
+            if decision in ("rejected", "cancelled"):
+                entities.pop(followup_state_key, None)
+                if followup_kind == "edit":
+                    response = (
+                        "The edit session has been cancelled. "
+                        "Your transaction remains unchanged."
+                        if decision == "cancelled"
+                        else "Okay. No further changes will be made. "
+                             "Your transaction remains as it was."
+                    )
+                    return {
+                        "intent": "edit_expense",
+                        "entities": entities,
+                        "selected_transaction": None,
+                        "selected_transaction_id": None,
+                        "needs_clarification": False,
+                        "response": response,
+                        "messages": [AIMessage(content=response)],
+                    }
 
-            if decision == "cancelled":
-                entities.pop("edit_followup_state", None)
                 response = (
-                    "The edit session has been cancelled. "
-                    "Your transaction remains unchanged."
+                    "The expense creation has been cancelled. "
+                    "No expense has been created."
+                    if decision == "cancelled"
+                    else "Okay. The expense will not be added."
                 )
                 return {
-                    "intent": "edit_expense",
-                    "entities": entities,
-                    "selected_transaction": None,
-                    "selected_transaction_id": None,
+                    "intent": "add_expense",
+                    "entities": {},
+                    "pending_operation": None,
+                    "approval_status": "not_required",
                     "needs_clarification": False,
                     "response": response,
                     "messages": [AIMessage(content=response)],
@@ -4788,21 +4808,21 @@ def supervisor_node(state: FinSightState):
 
             response = (
                 "Please reply Yes if you'd like to make another change, "
-                "or No to finish editing. You can also say Cancel."
+                "or No to finish. You can also say Cancel."
             )
             return {
-                "intent": "edit_expense",
+                "intent": state.get("intent"),
                 "entities": entities,
                 "needs_clarification": True,
                 "response": response,
                 "messages": [AIMessage(content=response)],
             }
 
-        # The user has answered Yes and is now providing the next edit.
-        # Remove the follow-up marker, then allow the normal intent extractor
-        # below to identify the field and value in their latest message.
-        if edit_followup_state == "awaiting_change_details":
-            entities.pop("edit_followup_state", None)
+        # The user has answered Yes and is now providing the next change.
+        # Remove the marker and let the existing edit/add clarification
+        # handlers parse the new field while retaining the other details.
+        if followup_state == "awaiting_change_details":
+            entities.pop(followup_state_key, None)
 
     # Check whether a financial operation is awaiting approval.
     if (
@@ -10106,16 +10126,24 @@ def approval_response_node(state: FinSightState):
                 "Your original transaction remains unchanged."
             )
 
-        # Expense edits remain open after rejection so the user can
-        # choose whether to submit another proposal for the same transaction.
-        if operation_type == "update_expense":
+        # Keep expense edits and additions open after rejection so the
+        # user can revise the proposal without starting from scratch.
+        if operation_type in ("update_expense", "create_expense"):
             entities = dict(state.get("entities") or {})
-            entities["edit_followup_state"] = "awaiting_change_decision"
-            response = (
-                "The proposed changes have been rejected. "
-                "Your original transaction remains unchanged.\n\n"
-                "Is there anything else you'd like to change?"
-            )
+            if operation_type == "update_expense":
+                entities["edit_followup_state"] = "awaiting_change_decision"
+                response = (
+                    "The proposed changes have been rejected. "
+                    "Your original transaction remains unchanged.\n\n"
+                    "Is there anything else you'd like to change?"
+                )
+            else:
+                entities["add_followup_state"] = "awaiting_change_decision"
+                response = (
+                    "The proposed expense has been rejected. "
+                    "No expense has been created.\n\n"
+                    "Would you like to change any details and review it again?"
+                )
             return {
                 "entities": entities,
                 "approval_status": "rejected",
@@ -10723,11 +10751,17 @@ def route_after_supervisor(state: FinSightState):
     if state.get("transaction_resolution_status") == "needs_selection":
         return "transaction_resolution"
 
-    # Wait for the user's edit-session follow-up answer or new edit value.
+    # Wait for the user's edit/add follow-up answer or new value.
     entities = state.get("entities", {}) or {}
-    if entities.get("edit_followup_state") in (
-        "awaiting_change_decision",
-        "awaiting_change_details",
+    if (
+        entities.get("edit_followup_state") in (
+            "awaiting_change_decision",
+            "awaiting_change_details",
+        )
+        or entities.get("add_followup_state") in (
+            "awaiting_change_decision",
+            "awaiting_change_details",
+        )
     ):
         return "end"
 
