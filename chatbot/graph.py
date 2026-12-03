@@ -4734,7 +4734,82 @@ def supervisor_node(state: FinSightState):
     # Retrieve the existing conversation history.
     messages = state.get("messages", [])
 
-    
+    # After rejecting an edit proposal, ask whether the user wants to make
+    # another change before ending the edit session.
+    entities = dict(state.get("entities") or {})
+    edit_followup_state = entities.get("edit_followup_state")
+    if state.get("intent") == "edit_expense" and edit_followup_state:
+        latest_message = get_latest_user_message(messages)
+        decision = classify_approval_response(latest_message)
+
+        if edit_followup_state == "awaiting_change_decision":
+            if decision == "approved":
+                entities["edit_followup_state"] = "awaiting_change_details"
+                response = "What would you like to change in this transaction?"
+                return {
+                    "intent": "edit_expense",
+                    "entities": entities,
+                    "needs_clarification": True,
+                    "response": response,
+                    "messages": [AIMessage(content=response)],
+                }
+
+            if decision == "rejected":
+                entities.pop("edit_followup_state", None)
+                response = (
+                    "Okay. No further changes will be made. "
+                    "Your transaction remains as it was."
+                )
+                return {
+                    "intent": "edit_expense",
+                    "entities": entities,
+                    "selected_transaction": None,
+                    "selected_transaction_id": None,
+                    "needs_clarification": False,
+                    "response": response,
+                    "messages": [AIMessage(content=response)],
+                }
+
+            if decision == "cancelled":
+                entities.pop("edit_followup_state", None)
+                response = (
+                    "The edit session has been cancelled. "
+                    "Your transaction remains unchanged."
+                )
+                return {
+                    "intent": "edit_expense",
+                    "entities": entities,
+                    "selected_transaction": None,
+                    "selected_transaction_id": None,
+                    "needs_clarification": False,
+                    "response": response,
+                    "messages": [AIMessage(content=response)],
+                }
+
+            response = (
+                "Please reply Yes if you'd like to make another change, "
+                "or No to finish editing. You can also say Cancel."
+            )
+            return {
+                "intent": "edit_expense",
+                "entities": entities,
+                "needs_clarification": True,
+                "response": response,
+                "messages": [AIMessage(content=response)],
+            }
+
+        # The user has answered Yes and is now providing the next edit.
+        # Remove the one-turn marker and let the normal intent extractor
+        # interpret the requested field/value from their message.
+        if edit_followup_state == "awaiting_change_details":
+            entities.pop("edit_followup_state", None)
+            return {
+                "intent": "edit_expense",
+                "entities": entities,
+                "needs_clarification": False,
+                "response": "",
+            }
+
     # Check whether a financial operation is awaiting approval.
     if (
         state.get("approval_status") == "pending"
@@ -9601,7 +9676,19 @@ def edit_preparation_node(state: FinSightState):
     original = state.get("selected_transaction")
 
     # Retrieve the changes extracted by the supervisor.
-    entities = state.get("entities", {})
+    entities = dict(state.get("entities", {}) or {})
+
+    # The expense_name entity is also used to find the transaction. Once a
+    # record is selected, that search term must not be mistaken for a rename.
+    # A rename is accepted here only when the user explicitly supplied it
+    # through the edit-field clarification flow.
+    explicit_edit_fields = (
+        entities.get("edit_fields_submitted")
+        or ([entities.get("edit_field_submitted")]
+            if entities.get("edit_field_submitted") else [])
+    )
+    if "expense_name" not in explicit_edit_fields:
+        entities.pop("expense_name", None)
 
     # Ensure a transaction has already been selected.
     if not original:
@@ -10024,6 +10111,26 @@ def approval_response_node(state: FinSightState):
                 "The proposed changes have been rejected. "
                 "Your original transaction remains unchanged."
             )
+
+        # Expense edits remain open after rejection so the user can
+        # choose whether to submit another proposal for the same transaction.
+        if operation_type == "update_expense":
+            entities = dict(state.get("entities") or {})
+            entities["edit_followup_state"] = "awaiting_change_decision"
+            response = (
+                "The proposed changes have been rejected. "
+                "Your original transaction remains unchanged.\n\n"
+                "Is there anything else you'd like to change?"
+            )
+            return {
+                "entities": entities,
+                "approval_status": "rejected",
+                "pending_operation": None,
+                "approval_decision": "rejected",
+                "needs_clarification": True,
+                "response": response,
+                "messages": [AIMessage(content=response)]
+            }
 
         return {
             "approval_status": "rejected",
@@ -10622,12 +10729,16 @@ def route_after_supervisor(state: FinSightState):
     if state.get("transaction_resolution_status") == "needs_selection":
         return "transaction_resolution"
 
+    # Wait for the user's edit-session follow-up answer or new edit value.
+    entities = state.get("entities", {}) or {}
+    if entities.get("edit_followup_state") == "awaiting_change_decision":
+        return "end"
+
     # If the chatbot has asked the user to provide a value for a selected
     # edit field, wait for the next user message instead of re-entering
     # edit_preparation_node. Without this guard, selecting a field such as
     # "category" immediately routes back to edit preparation, which sees
     # no new value and repeats the field-selection question.
-    entities = state.get("entities", {}) or {}
     if (
         state.get("intent") == "edit_expense"
         and entities.get("edit_field_pending")
