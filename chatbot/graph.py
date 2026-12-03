@@ -10731,7 +10731,10 @@ def route_after_supervisor(state: FinSightState):
 
     # Wait for the user's edit-session follow-up answer or new edit value.
     entities = state.get("entities", {}) or {}
-    if entities.get("edit_followup_state") == "awaiting_change_decision":
+    if entities.get("edit_followup_state") in (
+        "awaiting_change_decision",
+        "awaiting_change_details",
+    ):
         return "end"
 
     # If the chatbot has asked the user to provide a value for a selected
