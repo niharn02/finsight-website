@@ -72,14 +72,15 @@
 .fs-ico svg{width:1rem;height:1rem}
 .fs-num{font-variant-numeric:tabular-nums}
 .fs-muted{color:var(--muted-foreground)}
-.fs-toolbar{display:flex;flex-wrap:nowrap;align-items:center;gap:.55rem;padding:1rem 1.25rem;overflow-x:auto;scrollbar-width:thin}
+.fs-toolbar{display:flex;flex-wrap:wrap;align-items:flex-end;gap:.7rem;padding:1.25rem 1.25rem 1.35rem;min-height:6.25rem;overflow-x:visible}
 .fs-toolbar>label{flex:0 0 142px;min-width:0}
 .fs-toolbar .fs-search{flex:1 1 230px;min-width:190px}
 .fs-toolbar .fs-search .fs-input{width:100%}
-.fs-toolbar .fs-date-filter{display:flex;flex:0 0 174px;align-items:center;gap:.35rem;min-width:0}
-.fs-toolbar .fs-date-filter>span{flex:0 0 auto;font-size:.75rem;font-weight:600;color:var(--muted-foreground)}
-.fs-toolbar .fs-date-filter .fs-input{width:100%;min-width:0;padding-inline:.45rem;font-size:.8125rem}
-@media(max-width:640px){.fs-toolbar{padding:.85rem;gap:.45rem}.fs-toolbar>label{flex-basis:132px}.fs-toolbar .fs-search{flex-basis:205px}.fs-toolbar .fs-date-filter{flex-basis:164px}}
+.fs-toolbar .fs-date-filter{display:flex;flex:0 0 174px;flex-direction:column;align-items:stretch;justify-content:flex-end;gap:.35rem;min-width:0}
+.fs-toolbar .fs-date-filter>span{font-size:.75rem;font-weight:600;line-height:1.2;color:var(--muted-foreground)}
+.fs-toolbar .fs-date-filter .fs-input{width:100%;min-width:0;padding-inline:.55rem;font-size:.8125rem}
+.fs-toolbar .fs-filter-reset{flex:0 0 auto;min-height:2.5rem;padding:.45rem .75rem;font-size:.8125rem}
+@media(max-width:640px){.fs-toolbar{padding:1rem .85rem;gap:.55rem;min-height:0}.fs-toolbar>label{flex-basis:132px}.fs-toolbar .fs-search{flex-basis:205px}.fs-toolbar .fs-date-filter{flex-basis:164px}}
 .fs-table{width:100%;border-collapse:collapse;font-size:.9375rem}
 .fs-table th{text-align:left;font-weight:500;font-size:.8125rem;color:var(--muted-foreground);background:color-mix(in oklab,var(--muted) 50%,transparent);padding:.75rem 1.25rem;border-block:1px solid var(--border);white-space:nowrap}
 .fs-table td{padding:.8rem 1.25rem;border-bottom:1px solid var(--border);vertical-align:middle;color:var(--foreground)}
@@ -1059,6 +1060,7 @@ dialog#exp-dlg{width:min(32rem,calc(100vw - 2rem))}
    <label class="fs-date-filter"><span>From</span><input id="tx-from" class="fs-input" type="date" aria-label="From date" title="From date"></label>
    <label class="fs-date-filter"><span>To</span><input id="tx-to" class="fs-input" type="date" aria-label="To date" title="To date"></label>
    <label><span class="sr-only">Sort by</span><select id="tx-sort" class="fs-select"><option value="date-desc">Newest first</option><option value="date-asc">Oldest first</option><option value="amt-desc">Highest amount</option><option value="amt-asc">Lowest amount</option></select></label>
+   <button type="button" class="fs-btn fs-filter-reset" id="tx-reset" title="Reset table filters" aria-label="Reset table filters">Reset</button>
   </div>
   <div class="fs-scroll"><table class="fs-table fs-resp"><caption class="sr-only">Transactions</caption><thead><tr><th scope="col">Description</th><th scope="col" class="fs-c-cat">Category</th><th scope="col" class="fs-c-date">Date</th><th scope="col" class="fs-c-pay">Payment</th><th scope="col" class="fs-r">Amount</th><th scope="col" class="fs-r">Actions</th></tr></thead><tbody id="tx-body"></tbody></table></div>
   <p id="tx-empty" class="fs-empty" hidden>No transactions match your filters.</p>
@@ -1289,6 +1291,18 @@ function renderTx(){
 ['#tx-q','#tx-cat','#tx-pay','#tx-from','#tx-to','#tx-sort'].forEach(q=>{const f=()=>{txPage=0;renderTx()};$(q).addEventListener('input',f);$(q).addEventListener('change',f)});
 $('#tx-from').addEventListener('change',()=>{if($('#tx-to').value&&$('#tx-from').value>$('#tx-to').value)$('#tx-to').value=$('#tx-from').value;$('#tx-to').min=$('#tx-from').value;syncTopFilterToTransactionRange()});
 $('#tx-to').addEventListener('change',()=>{if($('#tx-from').value&&$('#tx-to').value<$('#tx-from').value)$('#tx-from').value=$('#tx-to').value;$('#tx-from').max=$('#tx-to').value;syncTopFilterToTransactionRange()});
+// Reset only the Transactions table controls; retain the shared top reporting period.
+$('#tx-reset').addEventListener('click',()=>{
+ $('#tx-q').value='';
+ $('#tx-cat').value='';
+ $('#tx-pay').value='';
+ $('#tx-sort').value='date-desc';
+ const period=globalPeriod();
+ $('#tx-from').value=period.from;
+ $('#tx-to').value=period.to;
+ txPage=0;txAll=false;
+ renderTx();
+});
 $('#tx-prev').addEventListener('click',()=>{txPage--;renderTx()});$('#tx-next').addEventListener('click',()=>{txPage++;renderTx()});$('#tx-all').addEventListener('click',()=>{txAll=!txAll;txPage=0;renderTx()});
 
 
