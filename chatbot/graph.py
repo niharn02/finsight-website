@@ -1,4 +1,3 @@
-
 """
 FinSight chatbot graph.
 
@@ -427,6 +426,11 @@ Available intents:
     - "How many transactions this month?" → count, current_month.
     - "Show expenses from last month" → list, last_month.
     - "Show my last 10 transactions" → list, recent, limit 10.
+    - "Show my last 5 Swiggy transactions" → list, recent, expense_name="Swiggy", limit 5.
+    - "What was my last transaction?" → last, recent, limit 1.
+    - "Show my latest transaction" → last, recent, limit 1.
+    - "Show my 3 most recent expenses" → list, recent, limit 3.
+    - "last N days/weeks/months" is a DATE period, never a record limit.
     - "What was my highest expense?" → highest, all.
 
     9. Transaction queries are read-only. Never modify or delete records.
@@ -2926,25 +2930,234 @@ def _extract_payment_method_filter(message):
     return None
 
 
-def detect_transaction_filter_request(message, today=None):
-    """Parse common transaction filters, including date-only requests, without an LLM."""
+# ======================================================================
+# Transaction recency, ranking and follow-up helpers
+# ("last 5 transactions", "latest transaction", "only the highest five")
+# ======================================================================
+
+_COUNT_WORDS = {
+    "a": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+    "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+    "eleven": 11, "twelve": 12, "fifteen": 15, "twenty": 20,
+    "thirty": 30, "fifty": 50,
+}
+_COUNT_TOKEN = (
+    r"\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|"
+    r"eleven|twelve|fifteen|twenty|thirty|fifty"
+)
+_TIME_UNIT_PATTERN = r"(?:days?|weeks?|months?|years?|hours?|quarters?)"
+_TXN_PLURAL = r"(?:transactions|expenses|purchases|payments)"
+_TXN_SINGULAR = r"(?:transaction|expense|purchase)"
+# One filler word (a merchant/category such as "Swiggy" or "Food"), never a
+# preposition, so "last 5 transactions from Swiggy" cannot swallow "from".
+_NOT_A_PERIOD = (
+    rf"(?!(?:{_COUNT_TOKEN})\s+{_TIME_UNIT_PATTERN}\b)(?!{_TIME_UNIT_PATTERN}\b)"
+)
+_FILLER_WORD = r"(?!(?:in|of|from|for|on|to|by|and|or|with|using|via|at)\b)[\w&'.-]+"
+_HIGHEST_FILLER = r"(?:" + _FILLER_WORD + r"\s+){0,3}?"
+_MAX_TRANSACTION_LIMIT = 200
+
+
+def _count_from_token(token):
+    """Convert '5' or 'five' to an int; return None if it is not a count."""
+    token = str(token or "").strip().casefold()
+    if token.isdigit():
+        return int(token)
+    return _COUNT_WORDS.get(token)
+
+
+def parse_recency_request(message):
+    """
+    Detect "last N transactions", "latest transaction" and "recent expenses".
+
+    Returns {"kind": "count" | "single" | "recent", "limit": int, "span": (s, e)}
+    or None. Time-unit phrases such as "last 30 days" or "last month" are
+    deliberately NOT treated as record counts.
+    """
+    text = str(message or "")
+
+    # (a) "last 5 transactions", "last five Swiggy expenses", "latest 10 purchases"
+    match = re.search(
+        rf"\b(?:last|latest|most\s+recent|recent|newest|previous|past)\s+"
+        rf"(?P<n>{_COUNT_TOKEN})\s+(?!{_TIME_UNIT_PATTERN}\b)"
+        rf"(?:{_FILLER_WORD}\s+){{0,3}}?{_TXN_PLURAL}\b",
+        text, re.IGNORECASE,
+    )
+    # (b) "5 most recent transactions", "10 latest expenses"
+    if not match:
+        match = re.search(
+            rf"\b(?P<n>{_COUNT_TOKEN})\s+(?:most\s+recent|recent|latest|newest|last)\s+"
+            rf"(?:{_FILLER_WORD}\s+){{0,3}}?{_TXN_PLURAL}\b",
+            text, re.IGNORECASE,
+        )
+    if match:
+        number = _count_from_token(match.group("n"))
+        if number:
+            return {
+                "kind": "count",
+                "limit": max(1, min(number, _MAX_TRANSACTION_LIMIT)),
+                "span": match.span(),
+            }
+
+    # (c) "last transaction", "latest Swiggy expense", "most recent purchase"
+    match = re.search(
+        rf"\b(?:last|latest|most\s+recent|newest)\s+{_NOT_A_PERIOD}(?!(?:{_COUNT_TOKEN})\b)"
+        rf"(?:{_FILLER_WORD}\s+){{0,3}}?{_TXN_SINGULAR}\b",
+        text, re.IGNORECASE,
+    )
+    if match:
+        return {"kind": "single", "limit": 1, "span": match.span()}
+
+    # (d) "recent transactions", "latest expenses" -> default of five
+    match = re.search(
+        rf"\b(?:last|latest|most\s+recent|recent|newest)\s+{_NOT_A_PERIOD}(?!(?:{_COUNT_TOKEN})\b)"
+        rf"(?:{_FILLER_WORD}\s+){{0,2}}?{_TXN_PLURAL}\b",
+        text, re.IGNORECASE,
+    )
+    if match:
+        return {"kind": "recent", "limit": 5, "span": match.span()}
+
+    return None
+
+
+def resolve_transaction_followup(message, previous_intent, previous_entities, today=None):
+    """
+    Resolve short follow-ups to a previous transaction query, keeping every
+    earlier filter (category, merchant, payment method, amount ...):
+
+      "Only last month" / "What about November?"  -> replace the date range
+      "Only show the highest five"                -> rank by amount, top 5
+      "Show 10" / "make it 3"                     -> change the row limit
+    """
+    from datetime import date, datetime
+    from zoneinfo import ZoneInfo
+
+    if previous_intent != "transaction_query":
+        return None
+    previous = dict(previous_entities or {})
+    if str(previous.get("query_type", "list")).lower() not in ("list", "last"):
+        return None
+
+    text = str(message or "").strip()
+    if not text or len(text.split()) > 9:
+        return None
+    today = today or datetime.now(ZoneInfo("Asia/Kolkata")).date()
+
+    filler = r"(?:(?:and|now|ok|okay|please|only|just|show|give|me|the|make|it)\s+)*"
+
+    # --- ranking: "only show the highest five", "top 3", "5 largest" ---------
+    rank = re.fullmatch(
+        rf"\s*{filler}(?:"
+        rf"(?:highest|largest|biggest|top|most\s+expensive)\s+(?P<n1>{_COUNT_TOKEN})"
+        rf"|(?P<n2>{_COUNT_TOKEN})\s+(?:highest|largest|biggest|most\s+expensive)"
+        rf")(?:\s+(?:ones|transactions|expenses|records|results|only))*\s*[?.!]*\s*",
+        text, re.IGNORECASE,
+    )
+    if rank:
+        number = _count_from_token(rank.group("n1") or rank.group("n2"))
+        if number:
+            entities = dict(previous)
+            prior_limit = previous.get("limit")
+            entities.pop("pool_limit", None)
+            if prior_limit:
+                # "highest five" of the rows that were just displayed.
+                entities["pool_limit"] = int(prior_limit)
+            entities.update({
+                "query_type": "list",
+                "sort_by": "amount",
+                "limit": max(1, min(number, _MAX_TRANSACTION_LIMIT)),
+            })
+            return {"intent": "transaction_query", "entities": entities,
+                    "needs_clarification": False, "response": ""}
+
+    # --- row limit: "show 10", "only 3", "make it 7" -----------------------
+    limit_only = re.fullmatch(
+        rf"\s*{filler}(?:(?:last|latest|recent)\s+)?(?P<n>{_COUNT_TOKEN})"
+        rf"(?:\s+(?:transactions|expenses|ones|records|results))?\s*[?.!]*\s*",
+        text, re.IGNORECASE,
+    )
+    if limit_only:
+        number = _count_from_token(limit_only.group("n"))
+        if number:
+            entities = dict(previous)
+            entities.pop("pool_limit", None)
+            entities.update({
+                "query_type": "list",
+                "limit": max(1, min(number, _MAX_TRANSACTION_LIMIT)),
+            })
+            return {"intent": "transaction_query", "entities": entities,
+                    "needs_clarification": False, "response": ""}
+
+    # --- period: "only last month", "what about November?", "2025" ---------
+    months = (
+        r"january|february|march|april|may|june|july|august|september|sept|"
+        r"october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec"
+    )
+    period = re.fullmatch(
+        r"\s*(?:(?:and|what|how|about|only|just|for|in|during|from|show|me|my|it|them|the)\s+)*"
+        rf"(?P<p>today|yesterday|day\s+before\s+yesterday|"
+        rf"(?:this|current|last|previous)\s+(?:week|month|year)|"
+        rf"(?:{months})(?:\s+20\d{{2}})?|20\d{{2}})\s*[?.!]*\s*",
+        text, re.IGNORECASE,
+    )
+    if period:
+        period_text = period.group("p").strip().casefold()
+        if re.fullmatch(r"20\d{2}", period_text):
+            start, end = date(int(period_text), 1, 1), date(int(period_text), 12, 31)
+            label = period_text
+        else:
+            start, end = _resolve_analytics_period(period_text, today=today)
+            label = (
+                start.strftime("%d %B %Y") if start == end
+                else start.strftime("%B %Y")
+                if (start.year, start.month) == (end.year, end.month)
+                else f"{start.strftime('%d %b %Y')} – {end.strftime('%d %b %Y')}"
+            )
+        entities = dict(previous)
+        for stale in ("limit", "pool_limit", "month_year"):
+            entities.pop(stale, None)
+        entities.update({
+            "query_type": "list",
+            "period": "all",
+            "start_date": start.strftime("%d-%m-%Y"),
+            "end_date": end.strftime("%d-%m-%Y"),
+            "period_label": label,
+        })
+        return {"intent": "transaction_query", "entities": entities,
+                "needs_clarification": False, "response": ""}
+
+    return None
+
+
+def _build_transaction_filters(message, today=None):
+    """
+    Extract every transaction filter from a message with no verb gating.
+    Shared by detect_transaction_filter_request() and the count handler.
+    """
     from datetime import date, datetime, timedelta
     from zoneinfo import ZoneInfo
 
     text = str(message or "").strip()
-    # Accept natural singular/plural transaction requests and "latest" phrasing.
-    if not re.search(r"\b(?:show|find|list|display|get|search|look\s+up)\b", text, re.IGNORECASE):
-        return None
-    if not re.search(r"\b(?:transactions?|expenses?|expense|purchase|purchases)\b", text, re.IGNORECASE):
-        return None
     if today is None:
         today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
 
     entities = {"query_type": "list", "period": "all"}
     lowered = text.casefold()
 
-    # Resolve category names from the user's actual category list.
-    # This supports requests such as "Find my Food transactions".
+    # "last 5 transactions" / "latest transaction" / "recent expenses".
+    recency = parse_recency_request(text)
+    scrubbed = text
+    if recency:
+        start_span, end_span = recency["span"]
+        # Remove the recency phrase so it is never read as a date period.
+        scrubbed = (text[:start_span] + " " + text[end_span:]).strip()
+        entities["limit"] = recency["limit"]
+        entities["period"] = "recent"
+        if recency["kind"] == "single":
+            entities["query_type"] = "last"
+    scrubbed_lowered = scrubbed.casefold()
+
+    # Category from the user's actual category list.
     try:
         available_categories = get_categories()
         matched_categories = [
@@ -2952,8 +3165,7 @@ def detect_transaction_filter_request(message, today=None):
             for item in available_categories
             if item.get("category_name") and re.search(
                 r"(?<![A-Za-z0-9_])" + re.escape(str(item["category_name"])) + r"(?![A-Za-z0-9_])",
-                text,
-                re.IGNORECASE,
+                text, re.IGNORECASE,
             )
         ]
         if matched_categories:
@@ -2961,49 +3173,73 @@ def detect_transaction_filter_request(message, today=None):
     except Exception as category_error:
         print("[DEBUG] Category filter extraction failed:", category_error, flush=True)
 
-    # Detect payment methods before parsing the merchant/expense name.
-    # This prevents phrases such as "UPI transactions" from becoming both
-    # an expense-name filter and a payment-method filter.
     detected_payment_method = _extract_payment_method_filter(text)
 
-    # Resolve a merchant/expense name from natural transaction-search wording.
-    # Avoid treating category names and date/payment qualifiers as merchant names.
-    name_match = re.search(
-        r"\b(?:find|search\s+for|look\s+up|show|list|get)\s+(?:me\s+)?(?:all\s+)?(?:my\s+)?"
-        r"(.+?)\s+(?:transactions?|expenses?|purchases?)\b",
-        text,
-        re.IGNORECASE,
+    # Explicit name / keyword searches:
+    #   "transactions named Movie Tickets", "containing the word shopping".
+    tail = (
+        r"(?=\s+(?:in|from|for|during|this|last|previous|current|between|on|using|"
+        r"paid|via|through|with|above|over|below|under|worth)\b|\s*[?.!,]*$)"
     )
-    # Also accept "find my latest grocery expense" where "latest" comes
-    # before the merchant/expense name rather than after a search verb.
-    if not name_match:
+    named_match = re.search(
+        r"\b(?:named|called|titled|with\s+the\s+name)\s+[\"“']?(?P<v>[^\"”'?!,]+?)[\"”']?" + tail,
+        text, re.IGNORECASE,
+    )
+    keyword_match = re.search(
+        r"\b(?:containing|contains|with\s+the\s+word|including\s+the\s+word)\s+"
+        r"(?:the\s+)?(?:(?:word|keyword|text|term)\s+)?[\"“']?(?P<v>[^\"”'?!,]+?)[\"”']?" + tail,
+        text, re.IGNORECASE,
+    )
+    explicit_phrase = None
+    if keyword_match:
+        explicit_phrase = keyword_match.group("v").strip()
+        entities["search_text"] = explicit_phrase
+    elif named_match:
+        explicit_phrase = named_match.group("v").strip()
+        entities["expense_name"] = explicit_phrase
+    if explicit_phrase and entities.get("category_name") and (
+        entities["category_name"].casefold() in explicit_phrase.casefold()
+    ):
+        # The category word is part of the searched phrase, not a filter.
+        entities.pop("category_name", None)
+
+    # Merchant / expense name from "Find my Swiggy transactions".
+    name_match = None
+    if not explicit_phrase:
         name_match = re.search(
-            r"\b(?:latest|most\s+recent)\s+(.+?)\s+(?:expense|transaction|purchase)\b",
-            text,
-            re.IGNORECASE,
+            r"\b(?:find|search\s+for|look\s+up|show|list|get|what\s+(?:was|is|were|are)|which\s+(?:was|is))\s+"
+            r"(?:me\s+)?(?:all\s+)?(?:my\s+)?(.+?)\s+(?:transactions?|expenses?|purchases?|payments?)\b",
+            text, re.IGNORECASE,
         )
+        if not name_match:
+            name_match = re.search(
+                r"\b(?:latest|most\s+recent)\s+(.+?)\s+(?:expense|transaction|purchase)\b",
+                text, re.IGNORECASE,
+            )
 
     if name_match and "category_name" not in entities:
         candidate_name = name_match.group(1).strip(" .,!?:;")
+        candidate_name = re.sub(r"^(?:(?:the|my|all|me)\s+)+", "", candidate_name, flags=re.IGNORECASE)
+        # Drop recency words and their count: "last 5 Swiggy" -> "Swiggy".
+        # "last 30 days" / "this month" is a date period, never a merchant.
         candidate_name = re.sub(
-            r"^(?:(?:the|my|all|latest|recent)\s+)+",
-            "",
-            candidate_name,
-            flags=re.IGNORECASE,
+            rf"^(?:last|past|previous|this|current)\s+(?:(?:{_COUNT_TOKEN})\s+)?{_TIME_UNIT_PATTERN}\b\s*",
+            "", candidate_name, flags=re.IGNORECASE,
         )
+        # Drop recency words and their count: "last 5 Swiggy" -> "Swiggy".
+        candidate_name = re.sub(
+            rf"^(?:(?:{_COUNT_TOKEN})(?:\s+|$))?"
+            rf"(?:(?:latest|recent|last|newest|most\s+recent|previous|past)(?:\s+|$)"
+            rf"(?:(?:{_COUNT_TOKEN})(?:\s+|$))?)+",
+            "", candidate_name, flags=re.IGNORECASE,
+        ).strip()
         candidate_name = re.sub(
             r"\s+(?:for|from|in|during)\s+(?:this|last|current|previous)\s+(?:month|week|year)$",
-            "",
-            candidate_name,
-            flags=re.IGNORECASE,
+            "", candidate_name, flags=re.IGNORECASE,
         ).strip()
-        # Ignore generic pronouns/fillers and recognised payment labels.
-        # The name regex can capture "my" in "Show all my expenses" because
-        # optional prefix groups may backtrack; it must not create a false
-        # expense-name filter from that capture.
         generic_name_terms = {
-            "all", "my", "all my", "recent", "latest",
-            "expenses", "transactions", "purchases"
+            "all", "my", "all my", "recent", "latest", "last", "newest",
+            "expenses", "transactions", "purchases", "payments", "me", "the",
         }
         is_payment_method_name = bool(
             detected_payment_method
@@ -3016,19 +3252,10 @@ def detect_transaction_filter_request(message, today=None):
         ):
             entities["expense_name"] = candidate_name
 
-    # Only explicit recency language selects the latest matching record.
-    # Do not confuse "last month" with "last transaction".
-    if re.search(
-        r"\b(?:latest|most\s+recent|last\s+(?:expense|transaction|purchase))\b",
-        lowered,
-    ):
-        entities["query_type"] = "last"
-        entities["limit"] = 1
-
-    # Reuse the payment method already detected above.
     if detected_payment_method:
         entities["payment_method"] = detected_payment_method
 
+    # Amount thresholds: "above ₹1,000", "under 500".
     threshold_match = re.search(
         r"\b(above|over|greater\s+than|more\s+than|at\s+least|below|under|less\s+than|at\s+most)\s+"
         r"(?:₹|rs\.?\s*)?([\d,]+(?:\.\d{1,2})?)", lowered
@@ -3042,17 +3269,25 @@ def detect_transaction_filter_request(message, today=None):
         else:
             entities["max_amount"] = amount
             entities["amount_max_exclusive"] = comparator != "at most"
+    else:
+        # Exact amount: "worth ₹500", "exactly 500", "amounting to ₹750".
+        exact_match = re.search(
+            r"\b(?:worth|exactly|equal\s+to|amounting\s+to|amount\s+of)\s+(?:₹|rs\.?\s*|inr\s*)?"
+            r"([\d,]+(?:\.\d{1,2})?)", lowered
+        )
+        if exact_match:
+            entities["amount_filter"] = float(exact_match.group(1).replace(",", ""))
 
-    # Support a single date even when no payment or amount filter is specified.
+    # Dates (recency phrase already removed from `scrubbed`).
     target_date = None
-    if re.search(r"\bday\s+before\s+yesterday\b", lowered):
+    if re.search(r"\bday\s+before\s+yesterday\b", scrubbed_lowered):
         target_date = today - timedelta(days=2)
-    elif re.search(r"\byesterday\b", lowered):
+    elif re.search(r"\byesterday\b", scrubbed_lowered):
         target_date = today - timedelta(days=1)
-    elif re.search(r"\btoday\b", lowered):
+    elif re.search(r"\btoday\b", scrubbed_lowered):
         target_date = today
     else:
-        date_match = re.search(r"\b(\d{1,2})[-/](\d{1,2})[-/](\d{4})\b", text)
+        date_match = re.search(r"\b(\d{1,2})[-/](\d{1,2})[-/](\d{4})\b", scrubbed)
         if date_match:
             try:
                 day, month, year = map(int, date_match.groups())
@@ -3060,44 +3295,65 @@ def detect_transaction_filter_request(message, today=None):
             except ValueError:
                 return None
 
+    month_words = (
+        r"\b(?:january|february|march|april|may|june|july|august|september|october|"
+        r"november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\b"
+    )
+
     if target_date:
         entities["start_date"] = target_date.strftime("%d-%m-%Y")
         entities["end_date"] = target_date.strftime("%d-%m-%Y")
         entities["period_label"] = target_date.strftime("%d %B %Y")
+    else:
+        # Whole calendar year: "for 2026", "in 2025".
+        year_match = re.search(
+            r"\b(?:for|in|during|of|throughout)\s+(?:the\s+year\s+)?(20\d{2})\b", scrubbed_lowered
+        )
+        if year_match and not re.search(month_words, scrubbed_lowered):
+            year_value = int(year_match.group(1))
+            entities["start_date"] = date(year_value, 1, 1).strftime("%d-%m-%Y")
+            entities["end_date"] = date(year_value, 12, 31).strftime("%d-%m-%Y")
+            entities["period_label"] = str(year_value)
+        else:
+            has_period_reference = resolve_extended_period(scrubbed_lowered, today) is not None or bool(re.search(
+                r"\b(?:this|current|last|previous)\s+(?:month|week|year)\b|"
+                + month_words + r"|\b(?:between|from)\s+\d{1,2}\b",
+                scrubbed_lowered, re.IGNORECASE,
+            ))
+            if has_period_reference:
+                start_date, end_date = _resolve_analytics_period(scrubbed, today=today)
+                entities["start_date"] = start_date.strftime("%d-%m-%Y")
+                entities["end_date"] = end_date.strftime("%d-%m-%Y")
+                entities["period_label"] = (
+                    start_date.strftime("%B %Y")
+                    if (start_date.year, start_date.month) == (end_date.year, end_date.month)
+                    else f"{start_date.strftime('%d %b %Y')} – {end_date.strftime('%d %b %Y')}"
+                )
 
-    if not target_date:
-        # Resolve calendar periods including "last week", "this month",
-        # named months and explicit date ranges.
-        has_period_reference = resolve_extended_period(lowered, today) is not None or bool(re.search(
-            r"\b(?:this|current|last|previous)\s+(?:month|week|year)\b|"
-            r"\b(?:january|february|march|april|may|june|july|august|"
-            r"september|october|november|december|jan|feb|mar|apr|jun|"
-            r"jul|aug|sep|oct|nov|dec)\b|"
-            r"\b(?:between|from)\s+\d{1,2}\b",
-            lowered,
-            re.IGNORECASE,
-        ))
-        if has_period_reference:
-            start_date, end_date = _resolve_analytics_period(text, today=today)
-            entities["start_date"] = start_date.strftime("%d-%m-%Y")
-            entities["end_date"] = end_date.strftime("%d-%m-%Y")
-            entities["period_label"] = (
-                start_date.strftime("%B %Y")
-                if (start_date.year, start_date.month) == (end_date.year, end_date.month)
-                else f"{start_date.strftime('%d %b %Y')} – {end_date.strftime('%d %b %Y')}"
-            )
+    # A dated recency query is scoped by its dates, not by the "recent" default.
+    if entities.get("period") == "recent" and entities.get("start_date"):
+        entities["period"] = "all"
 
-    # A transaction query is useful when it contains a merchant, category,
-    # amount, payment method, date range or an explicit latest/highest request.
-    if not any(key in entities for key in (
-        "payment_method", "min_amount", "max_amount", "start_date", "end_date",
-        "category_name", "expense_name", "query_type"
-    )):
+    return entities
+
+
+def detect_transaction_filter_request(message, today=None):
+    """Parse transaction listing/filter requests (incl. 'last N') without an LLM."""
+    text = str(message or "").strip()
+    recency = parse_recency_request(text)
+
+    has_verb = re.search(
+        r"\b(?:show|find|list|display|get|search|look\s+up)\b", text, re.IGNORECASE
+    )
+    # "What was my last transaction?", "Give me my last 5 transactions".
+    recency_without_verb = bool(recency) and not re.match(r"\s*how\b", text, re.IGNORECASE)
+    if not (has_verb or recency_without_verb):
+        return None
+    if not re.search(r"\b(?:transactions?|expenses?|purchases?)\b", text, re.IGNORECASE):
         return None
 
-    # Leave the date boundaries unset when the user did not specify a period.
-    # This allows merchant/category searches to cover all recorded transactions.
-    return entities
+    return _build_transaction_filters(text, today)
+
 
 def _parse_add_expense_details(message, existing=None):
     """Extract new expense fields and merge short clarification replies safely."""
@@ -3490,7 +3746,7 @@ def detect_period_analytics_request(message):
         "category_highest_percentage": r"\b(?:which|what)\s+categor(?:y|ies)\s+(?:accounts?\s+for|has|had)\s+(?:the\s+)?highest\s+percentage\b|\bhighest\s+percentage\s+of\s+(?:my\s+)?spending\b",
         "category_percentages": r"\b(?:category|categories)[\s-]+(?:wise[\s-]+)?(?:spending|expenses?)\b|\bspending\s+by\s+categor(?:y|ies)\b|\bcategory\s+breakdown\b|\bcategory[\s-]+percentages\b|\b(?:spending|expenses?)\s+(?:split|divided|broken\s+down)\s+by\s+categor(?:y|ies)\b|\bwhat\s+did\s+i\s+spend\s+on\s+each\s+categor(?:y|ies)\b",
         "payment_method_analysis": r"\b(?:payment\s+methods?|payment\s+method\s+analysis|spending\s+by\s+payment\s+methods?|(?:spending|expenses?)\s+(?:split|divided|broken\s+down)\s+by\s+payment\s+methods?|how\s+did\s+i\s+pay|what\s+did\s+i\s+use\s+to\s+pay)\b",
-        "top_expenses": r"\b(?:top|largest|biggest|highest)(?:\s+\d{1,2})?\s+expenses?\b|\bmost\s+expensive\s+transactions?\b|\b(?:what\s+were|show\s+me|list)\s+(?:my\s+)?(?:biggest|largest|most\s+expensive)\s+(?:purchases|transactions?)\b",
+        "top_expenses": r"\b(?:top|largest|biggest|highest(?:[-\s]value)?)(?:\s+(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten))?\s+(?:expenses?|transactions|purchases)\b|\b(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:largest|biggest|highest|most\s+expensive)\s+(?:expenses?|transactions|purchases)\b|\bmost\s+expensive\s+purchases\b|\bhighest[-\s]value(?:\s+\w+)?\s+expenses?\b|\bmost\s+expensive\s+transactions?\b|\b(?:what\s+were|show\s+me|list)\s+(?:my\s+)?(?:biggest|largest|most\s+expensive)\s+(?:purchases|transactions?)\b",
         "unusual_expenses": r"\b(?:unusual|abnormal|outlier|unexpected|unusually\s+(?:high|large|expensive))\s+(?:expenses?|transactions?|purchases)\b|\b(?:any|are there|were there|did i have)\s+(?:any\s+)?(?:unusual|abnormal|unexpected|unusually\s+(?:high|large))\s+(?:expenses?|transactions?|purchases)\b",
         "monthly_trend": r"\bmonthly\s+(?:spending\s+)?trends?\b|\bspending\s+trend\b|\bcompare\s+(?:my\s+)?spending\s+over\s+(?:the\s+)?last\s+(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\s+months?\b",
         "total_spending": r"\b(?:overall\s+spending|overall\s+expenses|show\s+(?:me\s+)?(?:my\s+)?spending|show\s+(?:me\s+)?(?:my\s+)?expenses|total\s+spending|total\s+spent|total\s+expenses|how\s+much\s+(?:have|did)\s+i\s+spent|how\s+much\s+(?:have|did)\s+i\s+spend)\b",
@@ -3578,11 +3834,17 @@ def detect_period_analytics_request(message):
         count_match = re.search(
             r"\b(?:top|largest|biggest|highest)\s+"
             r"(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)"
-            r"\s+expenses?\b",
+            r"\s+(?:expenses?|transactions|purchases)\b|"
+            r"\b(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\s+"
+            r"(?:largest|biggest|highest|most\s+expensive)\s+"
+            r"(?:expenses?|transactions|purchases)\b",
             message,
             re.IGNORECASE,
         )
-        raw_count = count_match.group(1).casefold() if count_match else None
+        raw_count = (
+            next((g for g in count_match.groups() if g), None).casefold()
+            if count_match else None
+        )
         requested_limit = (
             count_words.get(raw_count)
             if raw_count and not raw_count.isdigit()
@@ -5007,6 +5269,17 @@ def supervisor_node(state: FinSightState):
     # Retrieve the latest user message before invoking the LLM.
     latest_message = get_latest_user_message(messages)
 
+    # Follow-ups to a transaction list ("Only last month", "What about
+    # November?", "Only show the highest five") keep the earlier filters.
+    transaction_followup = resolve_transaction_followup(
+        latest_message,
+        state.get("intent"),
+        state.get("entities") or {},
+    )
+    if transaction_followup:
+        print("[DEBUG] Transaction follow-up resolved:", transaction_followup, flush=True)
+        return transaction_followup
+
     # --------------------------------------------------
     # Advanced analytics: yearly, year-over-year, week/month trends, weekday
     # patterns, spending insights and budget analysis. Resolved
@@ -5196,11 +5469,25 @@ def supervisor_node(state: FinSightState):
             # A count without a stated period covers all recorded transactions.
             count_period = "all"
 
-        count_entities = {
-            **(state.get("entities") or {}),
-            "query_type": "count",
-            "period": count_period,
-        }
+        # Build filters from this message only. Earlier filters are kept
+        # solely for "how many of those?" style follow-ups.
+        count_entities = _build_transaction_filters(latest_message)
+        for _unused in ("limit", "sort_by", "pool_limit"):
+            count_entities.pop(_unused, None)
+        if (
+            state.get("intent") == "transaction_query"
+            and re.search(r"\b(?:those|them|these|that|it)\b", latest_message, re.IGNORECASE)
+        ):
+            carried = dict(state.get("entities") or {})
+            for _unused in ("limit", "sort_by", "pool_limit"):
+                carried.pop(_unused, None)
+            count_entities = {
+                **carried,
+                **{k: v for k, v in count_entities.items() if k not in ("query_type", "period")},
+            }
+        count_entities["query_type"] = "count"
+        if not count_entities.get("start_date") and count_entities.get("period") in (None, "all", "recent"):
+            count_entities["period"] = count_period
 
         print(
             "[DEBUG] Transaction-count request resolved:",
@@ -5470,7 +5757,8 @@ def supervisor_node(state: FinSightState):
     # recent-transactions query. Unless a period is stated, search all time.
     highest_expense_pattern = re.compile(
         r"\b(?:highest|largest|biggest|most expensive)\s+"
-        r"(?:expense|expenses|transaction|purchase)\b|"
+        + _HIGHEST_FILLER +
+        r"(?:expense|transaction|purchase)\b|"
         r"\bwhat\s+(?:was|is)\s+my\s+highest\s+"
         r"(?:expense|transaction)\b",
         re.IGNORECASE
@@ -6825,6 +7113,7 @@ def supervisor_node(state: FinSightState):
     # classification; all filters are still applied to database records.
     if re.search(
         r"\b(?:largest|biggest|highest|most expensive)\s+"
+        + _HIGHEST_FILLER +
         r"(?:transaction|expense|purchase)\b",
         latest_message,
         re.IGNORECASE,
@@ -8426,7 +8715,8 @@ def transaction_query_node(state: FinSightState):
     # an earlier query or the model omits the requested month.
     highest_request = bool(re.search(
         r"\b(?:highest|largest|biggest|most expensive)\s+"
-        r"(?:expense|expenses|transaction|purchase)\b",
+        + _HIGHEST_FILLER +
+        r"(?:expense|transaction|purchase)\b",
         latest_user_text,
         re.IGNORECASE
     ))
@@ -8520,6 +8810,16 @@ def transaction_query_node(state: FinSightState):
     # Keep an explicit user-supplied limit; otherwise show all records for
     # a scoped query and only five records for an unfiltered recent query.
     explicit_limit = entities.get("limit")
+
+    # "Last 5 transactions" / "latest transaction": re-derive from the wording
+    # so the result is right even if the supervisor omitted or garbled the limit.
+    _recency = parse_recency_request(latest_user_text)
+    if _recency and query_type in ("list", "last"):
+        if _recency["kind"] == "single":
+            query_type = "last"
+            explicit_limit = 1
+        elif explicit_limit is None:
+            explicit_limit = _recency["limit"]
     has_scoped_filter = any((
         period in ("current_month", "last_month", "all")
         and period != "recent",
@@ -8546,6 +8846,7 @@ def transaction_query_node(state: FinSightState):
                 limit = 5
         except (ValueError, TypeError):
             limit = 5
+        limit = min(limit, _MAX_TRANSACTION_LIMIT)
 
     # Retrieve all expenses using the existing read-only tool.
     try:
@@ -8583,10 +8884,9 @@ def transaction_query_node(state: FinSightState):
             "Please try again."
         )
 
-        # Save the exact transactions displayed to the user.
-        # Their order must remain unchanged so ordinal references work.
+        # Retrieval failed, so there is nothing to remember.
         return {
-            "matching_transactions": expenses,
+            "matching_transactions": [],
             "selected_transaction_id": None,
             "selected_transaction": None,
             "transaction_resolution_status": "not_required",
@@ -8930,6 +9230,44 @@ def transaction_query_node(state: FinSightState):
     # --------------------------------------------------
 
 
+    # Free-text keyword search across name, category, payment method and notes.
+    search_text = entities.get("search_text")
+    if search_text:
+        keyword = str(search_text).strip().casefold()
+        expenses = [
+            item for item in expenses
+            if keyword in " ".join(
+                str(item.get(field) or "")
+                for field in ("expense_name", "category_name", "payment_method", "notes")
+            ).casefold()
+        ]
+
+    # Always order newest-first (date, then ID) so "last N" and "latest" are
+    # correct whatever order the database returns. "Highest five" re-sorts by
+    # amount, optionally within the rows that were just displayed (pool_limit).
+    def _recency_key(item):
+        try:
+            item_id = int(item.get("expense_id"))
+        except (TypeError, ValueError):
+            item_id = 0
+        return (parse_transaction_date(item.get("expense_date")) or date.min, item_id)
+
+    def _amount_key(item):
+        try:
+            return float(item.get("amount") or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    expenses = sorted(expenses, key=_recency_key, reverse=True)
+    if entities.get("pool_limit"):
+        try:
+            expenses = expenses[:max(1, int(entities["pool_limit"]))]
+        except (TypeError, ValueError):
+            pass
+    sort_by = str(entities.get("sort_by") or "").lower()
+    if sort_by == "amount":
+        expenses = sorted(expenses, key=_amount_key, reverse=True)
+
     # Return the single highest-value transaction from the filtered records.
     if query_type == "highest":
         if expenses:
@@ -9019,6 +9357,20 @@ def transaction_query_node(state: FinSightState):
             heading = "Your Highest Expense Last Month"
         else:
             heading = "Your Highest Expense"
+    elif sort_by == "amount":
+        heading = (
+            f"Your Top {len(expenses)} Transaction{'s' if len(expenses) != 1 else ''} by Amount"
+        )
+    elif query_type == "last":
+        heading = "Your Latest Transaction"
+    elif explicit_limit is not None and limit is not None:
+        qualifier = f"{category_filter} " if category_filter else (
+            f"{str(expense_name).strip()} " if expense_name else ""
+        )
+        heading = (
+            f"Your Latest {qualifier}Transaction" if len(expenses) == 1
+            else f"Your Last {len(expenses)} {qualifier}Transactions"
+        )
     elif month_year_filter:
         target_year, target_month = month_year_filter
         heading = (
@@ -9032,12 +9384,29 @@ def transaction_query_node(state: FinSightState):
     elif category_filter:
         heading = f"{category_filter} Transactions"
     else:
-        heading = "Your Recent Transactions"
+        _qualifiers = " · ".join(
+            str(item).strip() for item in (
+                expense_name, payment_method_filter, entities.get("period_label")
+            ) if item
+        )
+        heading = (
+            f"Transactions — {_qualifiers}" if _qualifiers
+            else "Your Recent Transactions"
+        )
+
+    # Tell the user when fewer records exist than they asked for.
+    shortfall_note = ""
+    if (
+        explicit_limit is not None and limit is not None
+        and query_type not in ("last", "highest")
+        and len(expenses) < limit
+    ):
+        shortfall_note = f" (you asked for {limit}, but only {len(expenses)} match)"
 
     # Prepare a compact table that is easier to scan than separate lists.
     response = (
         f"**{heading}**\n\n"
-        f"I found **{len(expenses)} transaction(s)**.\n\n"
+        f"I found **{len(expenses)} transaction(s)**{shortfall_note}.\n\n"
         "| No. | Expense | Amount | Date | Category | Payment | Transaction ID |\n"
         "|---:|---|---:|---|---|---|---:|\n"
         + "\n".join(transaction_rows)
