@@ -1,0 +1,119 @@
+"""Regression tests for Clarry's deterministic advanced analytics."""
+
+from datetime import date
+
+from chatbot import advanced_analytics as aa
+
+
+TODAY = date(2026, 12, 3)
+
+
+def test_extended_periods_use_indian_financial_year_and_calendar_quarters():
+    assert aa.resolve_extended_period("FY 2025-26", TODAY) == (
+        date(2025, 4, 1),
+        date(2026, 3, 31),
+        "FY 2025-26 (01 Apr 2025 – 31 Mar 2026)",
+    )
+    quarter = aa.resolve_extended_period("Q3 2026", TODAY)
+    assert quarter[:2] == (date(2026, 7, 1), date(2026, 9, 30))
+
+
+def test_rolling_periods_include_today_and_requested_number_of_days():
+    start, end, _ = aa.resolve_extended_period("last 30 days", TODAY)
+    assert start == date(2026, 11, 4)
+    assert end == TODAY
+
+
+def test_transaction_lists_for_a_year_are_not_misclassified_as_analytics(monkeypatch):
+    monkeypatch.setattr(aa, "get_categories", lambda: [])
+    assert aa.detect_advanced_analytics_requests(
+        "Show my expenses in 2025", today=TODAY
+    ) == []
+    assert aa.detect_advanced_analytics_requests(
+        "List my transactions for 2025", today=TODAY
+    ) == []
+
+
+def test_year_over_year_insights_produce_one_comparison_request(monkeypatch):
+    monkeypatch.setattr(aa, "get_categories", lambda: [])
+    found = aa.detect_advanced_analytics_requests(
+        "Give me year over year spending insights", today=TODAY
+    )
+    assert len(found) == 1
+    assert found[0]["analytics_type"] == "year_comparison"
+    assert found[0]["current_year"] == 2026
+    assert found[0]["previous_year"] == 2025
+
+
+def test_category_followup_preserves_the_previous_period(monkeypatch):
+    monkeypatch.setattr(
+        aa, "get_categories",
+        lambda: [{"category_name": "Food"}, {"category_name": "Transport"}],
+    )
+    previous = {
+        "analytics_type": "spending_insights",
+        "start_date": "01-11-2026",
+        "end_date": "30-11-2026",
+        "period_label": "November 2026",
+    }
+    result = aa.resolve_advanced_followup(
+        "And Food", previous, today=TODAY
+    )
+    assert result["category_name"] == "Food"
+    assert result["start_date"] == "01-11-2026"
+    assert result["end_date"] == "30-11-2026"
+
+
+def test_yearly_summary_uses_real_expense_rows(monkeypatch):
+    monkeypatch.setattr(
+        aa, "_load_all_expenses",
+        lambda: [{
+            "date": date(2025, 11, 15),
+            "amount": 200.0,
+            "category": "Food",
+            "payment_method": "UPI",
+            "name": "Lunch",
+        }],
+    )
+    response = aa.advanced_analytics_response(
+        {
+            "analytics_type": "yearly_summary",
+            "start_date": "01-01-2025",
+            "end_date": "31-12-2025",
+            "period_label": "2025",
+        },
+        today=TODAY,
+    )
+    assert "₹200.00" in response
+    assert "November 2025" in response
+
+
+def test_historical_week_over_week_is_not_replaced_with_recent_weeks(monkeypatch):
+    monkeypatch.setattr(aa, "get_categories", lambda: [])
+    assert aa.detect_advanced_analytics_requests(
+        "Compare my week over week spending in 2025", today=TODAY
+    ) == []
+
+
+def test_invalid_explicit_date_is_not_silently_defaulted_to_current_month():
+    def strict_period_resolver(message, today=None):
+        # Mirror the graph resolver's strict explicit-date validation.
+        from datetime import datetime
+        import re
+
+        match = re.search(r"(\d{1,2})-(\d{1,2})-(\d{4})", message)
+        if match:
+            day, month, year = map(int, match.groups())
+            selected = date(year, month, day)
+            return selected, selected
+        return date(today.year, today.month, 1), today
+
+    try:
+        aa.detect_advanced_analytics_requests(
+            "Give me spending insights from 31-02-2026",
+            resolve_period=strict_period_resolver,
+            today=TODAY,
+        )
+    except ValueError:
+        return
+    raise AssertionError("An invalid explicit date must not fall back to this month.")

@@ -54,6 +54,19 @@ from chatbot.tools import (
 # Import the SQLite checkpointer for persistent conversations.
 from chatbot.memory import get_checkpointer
 
+# Advanced analytics: yearly, year-over-year, week/month trends, weekday
+# patterns, spending insights and budget analysis, plus extended periods
+# (bare years, last N days/weeks, quarters, financial years).
+from chatbot.advanced_analytics import (
+    ADVANCED_ANALYTICS_TYPES,
+    ADVANCED_CAPABILITY_TEXT,
+    ADVANCED_PROMPT_ADDENDUM,
+    advanced_analytics_response,
+    detect_advanced_analytics_requests,
+    resolve_advanced_followup,
+    resolve_extended_period,
+)
+
 # Import the tested monthly spending comparison functions.
 from analytics import (
     compare_monthly_spending,
@@ -769,6 +782,16 @@ Rules:
 """
 
 
+# Document the advanced analytics types for the LLM supervisor, which is
+# only used when no deterministic detector matches or for multi-question input.
+if "OUTPUT FORMAT:" in SUPERVISOR_PROMPT:
+    SUPERVISOR_PROMPT = SUPERVISOR_PROMPT.replace(
+        "OUTPUT FORMAT:", ADVANCED_PROMPT_ADDENDUM + "\nOUTPUT FORMAT:", 1
+    )
+else:
+    SUPERVISOR_PROMPT += ADVANCED_PROMPT_ADDENDUM
+
+
 def get_capability_response():
     """
     Return a fixed description of the chatbot's verified capabilities.
@@ -777,18 +800,19 @@ def get_capability_response():
     access to financial features that are not connected.
     """
 
-    # List only the features currently implemented and tested.
     return (
         "I'm Clarry, FinSight's personal finance assistant. "
         "I can currently help you with:\n\n"
-        "- **Monthly budget:** View your budget, spending, "
-        "remaining amount and utilisation.\n"
-        "- **Recent transactions:** Retrieve and display "
-        "your recorded transactions.\n"
-        "- **Transaction counts:** Count transactions "
-        "for supported time periods.\n"
-        "- **Hypothetical spending:** Calculate how additional "
-        "spending could affect your monthly budget.\n\n"
+        "- **Transactions:** Add, edit or delete an expense (every change "
+        "needs your approval), and search by name, category, payment method, "
+        "amount or date range.\n"
+        "- **Spending analysis:** Totals, averages, category breakdowns and "
+        "percentages, top and unusual expenses, and payment-method analysis "
+        "for a day, week, month, quarter, financial year, year or custom range.\n"
+        "- **Comparisons:** Month vs month, week vs week and category changes.\n"
+        + ADVANCED_CAPABILITY_TEXT +
+        "- **Budgets:** View, create, update or remove category budgets, check "
+        "remaining amounts and calculate hypothetical spending.\n\n"
         "I can also help with general questions about using FinSight. "
         "FinSight does not provide financial or investment advice or "
         "recommend financial products. Any financial decision is your "
@@ -797,10 +821,6 @@ def get_capability_response():
         "that are not currently connected to the chatbot."
     )
 
-
-# --------------------------------------------------
-# General conversation response node
-# --------------------------------------------------
 
 def general_response_node(state: FinSightState):
     """
@@ -928,6 +948,19 @@ def analytics_node(state: FinSightState):
     end_date = entities.get("end_date")
     period_label = entities.get("period_label")
 
+    # Advanced analytics are answered by chatbot.advanced_analytics.
+    # Every figure is calculated in Python; the LLM never calculates.
+    if analytics_type in ADVANCED_ANALYTICS_TYPES:
+        advanced_response = advanced_analytics_response(
+            entities,
+            message=get_latest_user_message(state.get("messages", [])),
+            resolve_period=_resolve_analytics_period,
+        )
+        return {
+            "response": advanced_response,
+            "messages": [AIMessage(content=advanced_response)],
+            "needs_clarification": False,
+        }
 
     # Return a month-by-month summary for requests covering multiple
     # completed months. Each month is calculated independently so the
@@ -2647,6 +2680,12 @@ def _resolve_analytics_period(message, today=None):
     if re.search(r"\b(?:last|previous)\s+year\b", text):
         return date(today.year - 1, 1, 1), date(today.year - 1, 12, 31)
 
+    # Quarters, financial years, "last 30 days", "past 2 weeks" and bare
+    # years such as "in 2025" (see chatbot.advanced_analytics).
+    extended_period = resolve_extended_period(text, today)
+    if extended_period:
+        return extended_period[0], extended_period[1]
+
     # Last N months includes the current partial month as one calendar bucket.
     rolling_months = re.search(
         r"\blast\s+(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\s+months?\b",
@@ -3029,7 +3068,7 @@ def detect_transaction_filter_request(message, today=None):
     if not target_date:
         # Resolve calendar periods including "last week", "this month",
         # named months and explicit date ranges.
-        has_period_reference = bool(re.search(
+        has_period_reference = resolve_extended_period(lowered, today) is not None or bool(re.search(
             r"\b(?:this|current|last|previous)\s+(?:month|week|year)\b|"
             r"\b(?:january|february|march|april|may|june|july|august|"
             r"september|october|november|december|jan|feb|mar|apr|jun|"
@@ -3466,6 +3505,8 @@ def detect_period_analytics_request(message):
         return None
 
     start, end = _resolve_analytics_period(message)
+    extended_period = resolve_extended_period(message)
+    extended_period_label = extended_period[2] if extended_period else None
 
     # Keep the named-month pattern local to this detector. The resolver has
     # its own copy because it also parses and converts the month names.
@@ -3494,6 +3535,8 @@ def detect_period_analytics_request(message):
         period_label = f"{start.year} (year to date)"
     elif re.search(r"\b(?:last|previous)\s+year\b", message):
         period_label = str(start.year)
+    elif extended_period_label:
+        period_label = extended_period_label
     else:
         period_label = start.strftime("%B %Y")
 
@@ -4874,6 +4917,89 @@ def supervisor_node(state: FinSightState):
         
     # Retrieve the latest user message before invoking the LLM.
     latest_message = get_latest_user_message(messages)
+
+    # --------------------------------------------------
+    # Advanced analytics: yearly, year-over-year, week/month trends, weekday
+    # patterns, spending insights and budget analysis. Resolved
+    # deterministically before the other detectors and before the LLM.
+    # --------------------------------------------------
+    from datetime import datetime as _adv_datetime
+    from zoneinfo import ZoneInfo as _adv_zone
+
+    _adv_today = _adv_datetime.now(_adv_zone("Asia/Kolkata")).date()
+
+    # Follow-ups such as "what about last year?" or "and Food?".
+    # Invalid explicit dates must be surfaced instead of silently defaulting
+    # to the current month inside the analytics detector.
+    try:
+        advanced_followup = resolve_advanced_followup(
+            latest_message,
+            (state.get("entities") or {}) if state.get("intent") == "analytics" else {},
+            resolve_period=_resolve_analytics_period,
+            today=_adv_today,
+        )
+        advanced_requests = (
+            [advanced_followup] if advanced_followup
+            else detect_advanced_analytics_requests(
+                latest_message,
+                resolve_period=_resolve_analytics_period,
+                today=_adv_today,
+            )
+        )
+    except ValueError:
+        response = (
+            "I couldn't understand the requested date range. "
+            "Please check the dates and try again."
+        )
+        return {
+            "intent": "analytics",
+            "entities": {},
+            "multi_requests": [],
+            "needs_clarification": True,
+            "response": response,
+            "messages": [AIMessage(content=response)],
+        }
+
+    if len(advanced_requests) == 1:
+        advanced_request = advanced_requests[0]
+        print("[DEBUG] Advanced analytics detected:", advanced_request, flush=True)
+        advanced_context = {
+            "active_topic": advanced_request["analytics_type"],
+            "intent": advanced_request["analytics_type"],
+            "period": {
+                "start_date": advanced_request.get("start_date"),
+                "end_date": advanced_request.get("end_date"),
+                "period_label": advanced_request.get("period_label"),
+            },
+        }
+        if advanced_request.get("category_name"):
+            advanced_context["category"] = advanced_request["category_name"]
+        return {
+            "intent": "analytics",
+            "entities": advanced_request,
+            "conversation_context": advanced_context,
+            "multi_requests": [],
+            "needs_clarification": False,
+            "response": "",
+        }
+
+    # Several advanced questions in one message run as a read-only batch.
+    if len(advanced_requests) > 1:
+        print(
+            "[DEBUG] Advanced analytics batch detected:",
+            [item["analytics_type"] for item in advanced_requests],
+            flush=True,
+        )
+        return {
+            "intent": "analytics",
+            "entities": advanced_requests[0],
+            "multi_requests": [
+                {"intent": "analytics", "request": latest_message, "entities": item}
+                for item in advanced_requests
+            ],
+            "needs_clarification": False,
+            "response": "",
+        }
 
     # --------------------------------------------------
     # Give an explicitly named category priority over generic total spending.
