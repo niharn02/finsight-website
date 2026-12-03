@@ -1287,8 +1287,8 @@ function renderTx(){
  $('#tx-total').textContent=`Total ${inr(sum)}`;
 }
 ['#tx-q','#tx-cat','#tx-pay','#tx-from','#tx-to','#tx-sort'].forEach(q=>{const f=()=>{txPage=0;renderTx()};$(q).addEventListener('input',f);$(q).addEventListener('change',f)});
-$('#tx-from').addEventListener('change',()=>{if($('#tx-to').value&&$('#tx-from').value>$('#tx-to').value)$('#tx-to').value=$('#tx-from').value;$('#tx-to').min=$('#tx-from').value});
-$('#tx-to').addEventListener('change',()=>{if($('#tx-from').value&&$('#tx-to').value<$('#tx-from').value)$('#tx-from').value=$('#tx-to').value;$('#tx-from').max=$('#tx-to').value});
+$('#tx-from').addEventListener('change',()=>{if($('#tx-to').value&&$('#tx-from').value>$('#tx-to').value)$('#tx-to').value=$('#tx-from').value;$('#tx-to').min=$('#tx-from').value;syncTopFilterToTransactionRange()});
+$('#tx-to').addEventListener('change',()=>{if($('#tx-from').value&&$('#tx-to').value<$('#tx-from').value)$('#tx-from').value=$('#tx-to').value;$('#tx-from').max=$('#tx-to').value;syncTopFilterToTransactionRange()});
 $('#tx-prev').addEventListener('click',()=>{txPage--;renderTx()});$('#tx-next').addEventListener('click',()=>{txPage++;renderTx()});$('#tx-all').addEventListener('click',()=>{txAll=!txAll;txPage=0;renderTx()});
 
 
@@ -1886,10 +1886,32 @@ $('#an-presets').addEventListener('click',async e=>{const b=e.target.closest('[d
  if(p==='cur'){from=AN_CUR;to=AN_END}
  else{const end=new Date(anF.to+'T00:00:00'),n=p==='3'?2:5;to=anF.to;from=iso2(new Date(end.getFullYear(),end.getMonth()-n,1));if(from<DB_MIN_DATE)from=DB_MIN_DATE}
  anSetRange(from,to,p);await syncTopFilterToAnalyticsRange()});
+// Sync the Transactions date range back to the shared month/year selector.
+async function syncTopFilterToTransactionRange(){
+ const from=$('#tx-from').value,to=$('#tx-to').value;
+ // Use the selected endpoint when only one date has been entered.
+ const first=from||to,last=to||from;
+ if(!first&&!last)return;
+ const fd=new Date(first+'T00:00:00'),td=new Date(last+'T00:00:00');
+ const sameMonth=fd.getFullYear()===td.getFullYear()&&fd.getMonth()===td.getMonth();
+ const year=td.getFullYear(),month=sameMonth?td.getMonth():-1;
+ $('#mf-y').value=String(year);$('#mf-m').value=String(month);MFm=month;
+ txPage=0;txAll=false;
+ // The Analytics date controls share the reporting period, while its category/payment filters remain independent.
+ anSetRange(first||DB_MIN_DATE,last||AN_END,'');
+ const monthControl=$('#mf-m'),yearControl=$('#mf-y');
+ monthControl.disabled=true;yearControl.disabled=true;
+ try{await loadDatabaseData({reuseExpenses:true})}
+ catch(error){toast(error.message||'Unable to load period data.','top')}
+ finally{monthControl.disabled=false;yearControl.disabled=false}
+ renderAll();notifyPeriod();
+}
 async function syncTopFilterToAnalyticsRange(){
  const f=anF.from,t=anF.to,fd=new Date(f+'T00:00:00'),td=new Date(t+'T00:00:00');
  const sameMonth=fd.getFullYear()===td.getFullYear()&&fd.getMonth()===td.getMonth();
  const yr=td.getFullYear();$('#mf-y').value=String(yr);$('#mf-m').value=sameMonth?String(td.getMonth()):'-1';MFm=sameMonth?td.getMonth():-1;
+ // Keep the Transactions date inputs aligned whenever the shared Analytics range changes.
+ $('#tx-from').value=f;$('#tx-to').value=t;
  txPage=0;txAll=false;
  const monthControl=$('#mf-m'),yearControl=$('#mf-y');
  monthControl.disabled=true;yearControl.disabled=true;
@@ -1918,6 +1940,8 @@ async function applyMonth(){MFm=+$('#mf-m').value;txPage=0;txAll=false;
  const yr=Number($('#mf-y').value)||ED.getFullYear();
  if(MFm<0){let from=`${yr}-01-01`,to=`${yr}-12-31`;if(from<DB_MIN_DATE)from=DB_MIN_DATE;if(to>AN_END)to=AN_END;anSetRange(from,to,'')}
  else{const mm=String(MFm+1).padStart(2,'0');let from=`${yr}-${mm}-01`,to=`${yr}-${mm}-${String(new Date(yr,MFm+1,0).getDate()).padStart(2,'0')}`;if(from<DB_MIN_DATE)from=DB_MIN_DATE;if(to>AN_END)to=AN_END;anSetRange(from,to,MFm===CURM&&yr===ED.getFullYear()?'cur':'')}
+ // A top-level period change must also reset the Transactions date range.
+ $('#tx-from').value=anF.from;$('#tx-to').value=anF.to;
  const monthControl=$('#mf-m'),yearControl=$('#mf-y');
  monthControl.disabled=true;yearControl.disabled=true;
  try{await loadDatabaseData({reuseExpenses:true})}catch(error){toast(error.message||'Unable to load period data.','top')}
