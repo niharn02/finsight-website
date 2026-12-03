@@ -8150,7 +8150,8 @@ def transaction_query_node(state: FinSightState):
     This node is strictly read-only.
     """
 
-    from datetime import datetime
+    from datetime import date, datetime
+    from zoneinfo import ZoneInfo
     import calendar
 
     # Retrieve the query details extracted by the supervisor.
@@ -8345,8 +8346,34 @@ def transaction_query_node(state: FinSightState):
             "messages": [AIMessage(content=response)]
         }
 
-    # Determine the current and previous calendar months.
-    today = datetime.now().date()
+    # Parse dates defensively because transaction data may arrive as
+    # DD-MM-YYYY, ISO dates, datetime objects, or date objects.
+    def parse_transaction_date(value):
+        # PostgreSQL date values may already be Python date/datetime objects.
+        if isinstance(value, datetime):
+            return value.date()
+        if isinstance(value, date):
+            return value
+        if not isinstance(value, str) or not value.strip():
+            return None
+
+        raw_value = value.strip()
+        for date_format in ("%d-%m-%Y", "%Y-%m-%d", "%d/%m/%Y"):
+            try:
+                return datetime.strptime(raw_value[:10], date_format).date()
+            except ValueError:
+                continue
+
+        # Accept ISO timestamps if a connector serialises a date with time.
+        try:
+            return datetime.fromisoformat(
+                raw_value.replace("Z", "+00:00")
+            ).date()
+        except ValueError:
+            return None
+
+    # Use the same India-local calendar date as the period resolver.
+    today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
 
     current_month = (today.year, today.month)
 
@@ -8370,12 +8397,13 @@ def transaction_query_node(state: FinSightState):
 
             # Convert the stored DD-MM-YYYY date into a date object.
             try:
-                expense_date = datetime.strptime(
-                    expense["expense_date"],
-                    "%d-%m-%Y"
-                ).date()
+                expense_date = parse_transaction_date(
+                    expense.get("expense_date")
+                )
+                if expense_date is None:
+                    continue
 
-            except (ValueError, TypeError, KeyError):
+            except (TypeError, AttributeError):
                 # Ignore records with invalid or missing dates.
                 continue
 
@@ -8392,10 +8420,12 @@ def transaction_query_node(state: FinSightState):
 
         for expense in expenses:
             try:
-                expense_date = datetime.strptime(
-                    expense["expense_date"], "%d-%m-%Y"
-                ).date()
-            except (ValueError, TypeError, KeyError):
+                expense_date = parse_transaction_date(
+                    expense.get("expense_date")
+                )
+                if expense_date is None:
+                    continue
+            except (TypeError, AttributeError):
                 continue
 
             if (expense_date.year, expense_date.month) == (
@@ -8588,18 +8618,22 @@ def transaction_query_node(state: FinSightState):
 
         # Store transactions that fall within the requested date range.
         filtered_expenses = []
+        invalid_date_count = 0
+        parsed_transaction_dates = []
 
         for expense in expenses:
 
             try:
                 # Convert the stored transaction date into a date object.
-                expense_date = datetime.strptime(
-                    expense["expense_date"],
-                    "%d-%m-%Y"
-                ).date()
+                expense_date = parse_transaction_date(
+                    expense.get("expense_date")
+                )
+                if expense_date is None:
+                    invalid_date_count += 1
+                    continue
 
-            except (ValueError, TypeError, KeyError):
-                # Ignore transactions with invalid or missing dates.
+            except (TypeError, AttributeError):
+                invalid_date_count += 1
                 continue
 
             # Exclude transactions before the requested start date.
@@ -8609,6 +8643,9 @@ def transaction_query_node(state: FinSightState):
             # Exclude transactions after the requested end date.
             if end_date and expense_date > end_date:
                 continue
+
+            # Track valid dates to diagnose empty period searches.
+            parsed_transaction_dates.append(expense_date)
 
             # Keep transactions within the requested date range.
             filtered_expenses.append(expense)
@@ -8623,6 +8660,18 @@ def transaction_query_node(state: FinSightState):
             end_date_value,
             "| Matches:",
             len(expenses),
+            "| Invalid dates skipped:",
+            invalid_date_count,
+            flush=True
+        )
+        print(
+            "[DEBUG] Transaction date coverage:",
+            {
+                "earliest": min(parsed_transaction_dates).strftime("%d-%m-%Y")
+                if parsed_transaction_dates else None,
+                "latest": max(parsed_transaction_dates).strftime("%d-%m-%Y")
+                if parsed_transaction_dates else None,
+            },
             flush=True
         )
 
