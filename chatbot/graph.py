@@ -8636,6 +8636,11 @@ def transaction_query_node(state: FinSightState):
                 invalid_date_count += 1
                 continue
 
+            # Track every valid date before applying the requested range.
+            # This lets logs distinguish "no records in this period" from
+            # "the returned records have dates that cannot be parsed".
+            parsed_transaction_dates.append(expense_date)
+
             # Exclude transactions before the requested start date.
             if start_date and expense_date < start_date:
                 continue
@@ -8643,9 +8648,6 @@ def transaction_query_node(state: FinSightState):
             # Exclude transactions after the requested end date.
             if end_date and expense_date > end_date:
                 continue
-
-            # Track valid dates to diagnose empty period searches.
-            parsed_transaction_dates.append(expense_date)
 
             # Keep transactions within the requested date range.
             filtered_expenses.append(expense)
