@@ -1293,13 +1293,16 @@ $('#tx-from').addEventListener('change',()=>{if($('#tx-to').value&&$('#tx-from')
 $('#tx-to').addEventListener('change',()=>{if($('#tx-from').value&&$('#tx-to').value<$('#tx-from').value)$('#tx-from').value=$('#tx-to').value;$('#tx-from').max=$('#tx-to').value;syncTopFilterToTransactionRange()});
 // Reset only the Transactions table controls; retain the shared top reporting period.
 $('#tx-reset').addEventListener('click',()=>{
+ // Clear every control in the Transactions toolbar without changing the shared top reporting period.
  $('#tx-q').value='';
  $('#tx-cat').value='';
  $('#tx-pay').value='';
+ $('#tx-from').value='';
+ $('#tx-to').value='';
  $('#tx-sort').value='date-desc';
- const period=globalPeriod();
- $('#tx-from').value=period.from;
- $('#tx-to').value=period.to;
+ // Clear any date-bound constraints left by previous selections.
+ $('#tx-from').removeAttribute('max');
+ $('#tx-to').removeAttribute('min');
  txPage=0;txAll=false;
  renderTx();
 });
