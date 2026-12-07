@@ -5469,7 +5469,7 @@ def supervisor_node(state: FinSightState):
         }
 
     if re.search(
-        r"\\b(?:which|what)\\s+categor(?:y|ies)\\b.*\\b(?:most|highest|largest)\\b.*\\bremaining\\s+budget\\b|\\bmost\\s+remaining\\s+budget\\b",
+        r"\b(?:which|what)\s+categor(?:y|ies)\b.*\b(?:most|highest|largest)\b.*\bremaining\s+budget\b|\bmost\s+remaining\s+budget\b",
         latest_message, re.IGNORECASE
     ):
         return {
@@ -8541,9 +8541,9 @@ def budget_query_node(state: FinSightState):
                 )
                 remaining = float(selected.get("budget_amount") or 0) - float(selected.get("total_spending") or 0)
                 response = (
-                    f"**{selected['category_name']}** has the most remaining budget in {budget_label}.\\n\\n"
-                    f"- Budget: ₹{float(selected.get('budget_amount') or 0):,.2f}\\n"
-                    f"- Spent: ₹{float(selected.get('total_spending') or 0):,.2f}\\n"
+                    f"**{selected['category_name']}** has the most remaining budget in {budget_label}.\n\n"
+                    f"- Budget: ₹{float(selected.get('budget_amount') or 0):,.2f}\n"
+                    f"- Spent: ₹{float(selected.get('total_spending') or 0):,.2f}\n"
                     f"- Remaining: ₹{remaining:,.2f}"
                 )
             return {"response": response, "messages": [AIMessage(content=response)], "needs_clarification": False}
