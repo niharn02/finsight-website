@@ -446,3 +446,78 @@ def test_compound_remaining_budget_and_highest_spending_category_routes_rank(mon
     assert len(result["multi_requests"]) == 2
     assert result["multi_requests"][0]["intent"] == "budget_query"
     assert result["multi_requests"][1]["entities"]["analytics_type"] == "category_rank"
+
+
+def test_weekly_spending_pattern_defaults_to_current_calendar_month():
+    from datetime import date
+
+    requests = graph.detect_advanced_analytics_requests(
+        "Show my weekly spending pattern.",
+        today=date(2026, 12, 7),
+    )
+    assert len(requests) == 1
+    item = requests[0]
+    assert item["analytics_type"] == "week_over_week"
+    assert item["period_mode"] is True
+    assert item["start_date"] == "01-12-2026"
+    assert item["end_date"] == "07-12-2026"
+    assert item["period_label"] == "December 2026"
+
+
+def test_weekly_spending_pattern_for_last_month_uses_previous_calendar_month():
+    from datetime import date
+
+    requests = graph.detect_advanced_analytics_requests(
+        "Show my weekly spending pattern for last month.",
+        resolve_period=graph._resolve_analytics_period,
+        today=date(2026, 12, 7),
+    )
+    assert len(requests) == 1
+    item = requests[0]
+    assert item["period_mode"] is True
+    assert item["start_date"] == "01-11-2026"
+    assert item["end_date"] == "30-11-2026"
+    assert item["period_label"] == "November 2026"
+
+
+def test_weekly_spending_pattern_for_named_month_and_year():
+    from datetime import date
+
+    requests = graph.detect_advanced_analytics_requests(
+        "Show my weekly spending pattern for November 2025.",
+        resolve_period=graph._resolve_analytics_period,
+        today=date(2026, 12, 7),
+    )
+    assert len(requests) == 1
+    item = requests[0]
+    assert item["period_mode"] is True
+    assert item["start_date"] == "01-11-2025"
+    assert item["end_date"] == "30-11-2025"
+    assert item["period_label"] == "November 2025"
+
+
+def test_weekly_spending_pattern_report_groups_only_requested_dates():
+    from datetime import date
+    from chatbot.advanced_analytics import _week_over_week
+
+    rows = [
+        {"date": date(2026, 11, 1), "amount": 100.0, "category": "Food"},
+        {"date": date(2026, 11, 2), "amount": 200.0, "category": "Food"},
+        {"date": date(2026, 12, 1), "amount": 900.0, "category": "Food"},
+    ]
+    response = _week_over_week(
+        {
+            "period_mode": True,
+            "start_date": "01-11-2026",
+            "end_date": "30-11-2026",
+            "period_label": "November 2026",
+        },
+        date(2026, 12, 7),
+        rows,
+    )
+    assert "Weekly Spending Pattern" in response
+    assert "November 2026" in response
+    assert "₹100.00" in response
+    assert "₹200.00" in response
+    assert "₹900.00" not in response
+    assert "01 Dec" not in response
