@@ -1544,15 +1544,21 @@ def _budget_analysis(entities, today, rows):
     unbudgeted_spent = sum(_to_float(item.get("total_spending")) for item in unbudgeted)
     remaining = total_budget - total_spent
 
+    utilisation_total = total_spent / total_budget * 100
+    remaining_label = (
+        f"**Remaining:** {_money(remaining)}" if remaining >= 0
+        else f"**Over budget by:** {_money(abs(remaining))}"
+    )
     lines = [
         title, "",
+        "## Budget summary",
         f"- **Total budget:** {_money(total_budget)}",
-        f"- **Total spending:** {_money(total_spent)} ({total_spent / total_budget * 100:.1f}% of budget)",
-        f"- **Remaining:** {_money(remaining)}" if remaining >= 0
-        else f"- **Over budget by:** {_money(abs(remaining))}",
+        f"- **Total spending:** {_money(total_spent)}",
+        f"- {remaining_label}",
+        f"- **Budget used:** {utilisation_total:.1f}%",
     ]
     if unbudgeted_spent > 0.005:
-        lines.append(f"- **Of which in categories with no budget:** {_money(unbudgeted_spent)}")
+        lines.append(f"- **Spending in categories without a budget:** {_money(unbudgeted_spent)}")
 
     # Pace and projection apply only to the month in progress.
     if (month_start.year, month_start.month) == (today.year, today.month):
@@ -1562,20 +1568,20 @@ def _budget_analysis(entities, today, rows):
         gap = projected - total_budget
         lines += [
             "",
-            "**Pace**",
+            "## Spending pace",
             f"- **Month elapsed:** day {elapsed} of {days_in_month} ({elapsed / days_in_month * 100:.1f}%)",
-            f"- **Budget used:** {total_spent / total_budget * 100:.1f}%",
-            f"- **Projected month-end spending at the current daily average "
-            f"({_money(total_spent / elapsed)}/day):** {_money(projected)} — "
-            + (f"{_money(gap)} above the total budget" if gap > 0.005 else f"{_money(abs(gap))} below the total budget"),
+            f"- **Budget consumed:** {utilisation_total:.1f}%",
+            f"- **Projected month-end spending:** {_money(projected)}",
+            f"- **Projection vs budget:** {_money(gap)} above budget" if gap > 0.005
+            else f"- **Projection vs budget:** {_money(abs(gap))} below budget",
         ]
         if remaining > 0 and days_in_month > elapsed:
             lines.append(
-                f"- **Remaining budget per remaining day:** "
-                f"{_money(remaining / (days_in_month - elapsed))} ({days_in_month - elapsed} days left)"
+                f"- **Daily spending allowance for the remaining {days_in_month - elapsed} days:** "
+                f"{_money(remaining / (days_in_month - elapsed))}"
             )
         if elapsed < 7:
-            lines.append("- Note: fewer than 7 days of data, so the projection is unreliable.")
+            lines.append("- _Note: fewer than 7 days have elapsed; the projection may be volatile._")
 
     def over_by(item):
         return _to_float(item.get("total_spending")) - _to_float(item.get("budget_amount"))
@@ -1587,24 +1593,35 @@ def _budget_analysis(entities, today, rows):
         reverse=True,
     )
 
-    lines += ["", "**Categories**"]
+    lines += ["", "## Category-wise performance"]
     for item in over + within:
-        spent, allocated = _to_float(item.get("total_spending")), _to_float(item.get("budget_amount"))
+        spent = _to_float(item.get("total_spending"))
+        allocated = _to_float(item.get("budget_amount"))
         utilisation = spent / allocated * 100
-        status = (
-            f"over by {_money(spent - allocated)}" if spent - allocated > 0.005
-            else f"{_money(allocated - spent)} left"
-        )
-        lines.append(
-            f"- **{item['category_name']}**: {_money(spent)} / {_money(allocated)} "
-            f"({utilisation:.1f}%) — {status}"
-        )
+        filled = min(10, max(0, round(utilisation / 10)))
+        bar = "█" * filled + "░" * (10 - filled)
+        if over_by(item) > 0.005:
+            status = f"**Over budget by {_money(spent - allocated)}**"
+        else:
+            status = f"**{_money(allocated - spent)} remaining**"
+        lines.extend([
+            f"- **{item['category_name']}** — {status}",
+            f"  {bar}  **{utilisation:.1f}%**",
+            f"  {_money(spent)} spent of {_money(allocated)}",
+        ])
     for item in sorted(unbudgeted, key=lambda entry: _to_float(entry.get("total_spending")), reverse=True):
-        lines.append(f"- **{item['category_name']}**: {_money(_to_float(item.get('total_spending')))} — no budget set")
+        spent = _to_float(item.get("total_spending"))
+        lines.extend([
+            f"- **{item['category_name']}** — **No budget set**",
+            f"  {_money(spent)} spent",
+        ])
 
     lines += [
         "",
-        f"- **Over budget:** {len(over)} | **Within budget:** {len(within)} | **No budget:** {len(unbudgeted)}",
+        "## Category summary",
+        f"- **Over budget:** {len(over)}",
+        f"- **Within budget:** {len(within)}",
+        f"- **No budget set:** {len(unbudgeted)}",
     ]
     return "\n".join(lines)
 
