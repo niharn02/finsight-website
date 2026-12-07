@@ -186,3 +186,29 @@ def test_weekly_spending_pattern_routes_to_weekday_analysis(monkeypatch):
     assert found[0]["analytics_type"] == "weekday_analysis"
     assert found[0]["start_date"] == "05-09-2026"
     assert found[0]["end_date"] == "03-12-2026"
+
+def test_budget_analysis_uses_scannable_category_performance_layout(monkeypatch):
+    monkeypatch.setattr(
+        aa, "_budget_overview",
+        lambda month: {
+            "success": True,
+            "total_budget": 7000,
+            "total_spending": 4500,
+            "categories": [
+                {"category_name": "Food", "budget_amount": 4000, "total_spending": 2000},
+                {"category_name": "Entertainment", "budget_amount": 1000, "total_spending": 1500},
+                {"category_name": "Travel", "budget_amount": 2000, "total_spending": 1000},
+            ],
+        },
+    )
+    response = aa.advanced_analytics_response(
+        {"analytics_type": "budget_analysis", "budget_month": "12-2026"},
+        today=date(2026, 12, 7),
+    )
+    assert "## Budget summary" in response
+    assert "## Spending pace" in response
+    assert "## Category-wise performance" in response
+    assert "## Category summary" in response
+    assert "**Entertainment** — **Over budget by ₹500.00**" in response
+    assert "50.0%" in response
+    assert "**Over budget:** 1" in response
