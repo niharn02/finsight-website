@@ -2524,6 +2524,26 @@ def detect_simple_budget_query(message):
     if daily_pattern.search(message):
         return "daily_guidance"
 
+    # Include category status and spend-versus-budget wording, not only
+    # questions that explicitly use the word "remaining".
+    category_status_pattern = re.search(
+        r"\\b(?:how\\s+much\\s+have\\s+i\\s+spent\\s+on|"
+        r"show\\s+my\\s+.+?\\s+budget\\s+status|"
+        r"am\\s+i\\s+(?:exceeding|over)\\s+my)\\b",
+        message,
+        re.IGNORECASE,
+    )
+    if category_status_pattern and detect_analytics_category(message):
+        return "category_status"
+
+    if re.search(
+        r"\\bcategory[- ]wise\\s+budget\\s+status\\b|"
+        r"\\bbudget\\s+status\\s+by\\s+categor",
+        message,
+        re.IGNORECASE,
+    ):
+        return "category_breakdown"
+
     # Detect a category-specific remaining-budget question first.
     # Reuse the category names stored in the user's own database.
     remaining_pattern = re.search(
@@ -8332,6 +8352,33 @@ def budget_query_node(state: FinSightState):
         # Category-specific budget status.
         # --------------------------------------------------
         category_name = entities.get("category_name")
+
+        if query_type == "category_breakdown":
+            budgeted_categories = [
+                item for item in category_allocations
+                if float(item.get("budget_amount") or 0) > 0
+            ]
+            if not budgeted_categories:
+                response = f"No category budgets have been set for {budget_label}."
+            else:
+                lines = [
+                    f"**Category Budget Status – {budget_label}**",
+                    "",
+                    "| Category | Spent | Budget | Remaining | Used | Status |",
+                    "|---|---:|---:|---:|---:|---|",
+                ]
+                for item in sorted(budgeted_categories, key=lambda row: str(row.get("category_name", "")).casefold()):
+                    spent = float(item.get("total_spending") or 0)
+                    allocated = float(item.get("budget_amount") or 0)
+                    remaining = allocated - spent
+                    utilisation = spent / allocated * 100
+                    status = f"Over by ₹{abs(remaining):,.2f}" if remaining < -0.005 else "Within budget"
+                    lines.append(
+                        f"| {item['category_name']} | ₹{spent:,.2f} | ₹{allocated:,.2f} | "
+                        f"₹{remaining:,.2f} | {utilisation:.1f}% | {status} |"
+                    )
+                response = "\\n".join(lines)
+            return {"response": response, "messages": [AIMessage(content=response)], "needs_clarification": False}
 
         if query_type == "category_status" or category_name:
             # Resolve the category against the actual categories table.
