@@ -3479,13 +3479,13 @@ def _build_transaction_filters(message, today=None):
     # Keep this separate from category extraction and exclude relative periods.
     if not explicit_phrase and not entities.get("expense_name") and not entities.get("category_name"):
         for_clause = re.search(
-            r"\\b(?:transactions?|expenses?|purchases?|payments?)\\s+for\\s+"
-            r"(?P<value>[^,;?!]+?)(?=\\s+(?:in|during|this|last|previous|current|between|"
-            r"from|on|using|via|through)\\b|[?.!,]*$)",
+            r"\b(?:transactions?|expenses?|purchases?|payments?)\s+for\s+"
+            r"(?P<value>[^,;?!]+?)(?=\s+(?:in|during|this|last|previous|current|between|"
+            r"from|on|using|via|through)\b|[?.!,]*$)",
             text, re.IGNORECASE,
         )
         if for_clause:
-            candidate = for_clause.group("value").strip(" \\"'“”")
+            candidate = for_clause.group("value").strip(" \"'“”")
             if candidate.casefold() not in {
                 "this month", "last month", "previous month", "current month",
                 "this week", "last week", "previous week", "this year", "last year",
@@ -5539,8 +5539,8 @@ def resolve_analytics_period_followup(message, previous_intent, previous_entitie
 
     text = str(message or "").strip()
     if not re.fullmatch(
-        r"(?:and\\s+|what\\s+about\\s+|how\\s+about\\s+)?"
-        r"(?:this|current|last|previous)\\s+month[?.!\\s]*",
+        r"(?:and\s+|what\s+about\s+|how\s+about\s+)?"
+        r"(?:this|current|last|previous)\s+month[?.!\s]*",
         text,
         re.IGNORECASE,
     ):
