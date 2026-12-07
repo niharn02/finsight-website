@@ -2596,15 +2596,29 @@ def classify_approval_response(message):
         "forget it"
     }
 
-    # Classify only clearly recognised responses.
+    approval_phrases |= {"y", "yep", "yeah", "yup", "sure", "ok", "okay"}
+    rejection_phrases |= {"n", "nope", "nah", "dont", "don't", "no dont",
+                          "no don't", "not now"}
+
     if message in approval_phrases:
         return "approved"
-
     if message in rejection_phrases:
         return "rejected"
-
     if message in cancellation_phrases:
         return "cancelled"
+
+    words = message.split()
+    yes_starters = {"yes", "y", "yep", "yeah", "yup", "sure", "ok", "okay"}
+    yes_fillers = {"please", "it", "this", "that", "add", "apply", "save",
+                   "delete", "remove", "update", "the", "changes", "expense",
+                   "go", "ahead", "confirm", "thanks", "thank", "you", "now"}
+    no_fillers = {"thanks", "thank", "you", "please", "dont", "don't", "do",
+                  "not", "it", "this", "that"}
+    if words and words[0] in yes_starters and all(w in yes_fillers for w in words[1:]):
+        return "approved"
+    if (words and words[0] in {"no", "nope", "nah"} and len(words) <= 4
+            and all(w in no_fillers for w in words[1:])):
+        return "rejected"
 
     # Do not assume approval when the response is ambiguous.
     return "unclear"
@@ -3179,6 +3193,7 @@ _NOT_A_PERIOD = (
 _FILLER_WORD = r"(?!(?:in|of|from|for|on|to|by|and|or|with|using|via|at)\b)[\w&'.-]+"
 _HIGHEST_FILLER = r"(?:" + _FILLER_WORD + r"\s+){0,3}?"
 _MAX_TRANSACTION_LIMIT = 200
+_MAX_DISPLAY_ROWS = 50
 
 
 def _count_from_token(token):
@@ -3596,6 +3611,14 @@ def detect_transaction_filter_request(message, today=None):
     return _build_transaction_filters(text, today)
 
 
+def _safe_date(year, month, day):
+    """Return a date, or None for impossible dates such as 31 Feb."""
+    try:
+        return _dt.date(year, month, day)
+    except (ValueError, TypeError):
+        return None
+
+
 def _parse_add_expense_details(message, existing=None):
     """Extract new expense fields and merge short clarification replies safely."""
     from datetime import datetime, timedelta
@@ -3628,16 +3651,19 @@ def _parse_add_expense_details(message, existing=None):
         )
         if numeric_date:
             day, month, year = map(int, numeric_date.groups())
-            entities["expense_date"] = datetime(year, month, day).strftime("%d-%m-%Y")
+            parsed = _safe_date(year, month, day)
+            # Keep the raw text when invalid so validation rejects it with a message.
+            entities["expense_date"] = (
+                parsed.strftime("%d-%m-%Y") if parsed else numeric_date.group(0)
+            )
         elif named_date:
             day = int(named_date.group(1))
-            month_text = named_date.group(2)
             year = int(named_date.group(3) or today.year)
-            parsed = datetime.strptime(
-                f"{day} {month_text} {year}",
-                "%d %B %Y" if len(month_text) > 3 else "%d %b %Y"
+            month = _MONTH_LOOKUP[named_date.group(2).casefold()]
+            parsed = _safe_date(year, month, day)
+            entities["expense_date"] = (
+                parsed.strftime("%d-%m-%Y") if parsed else named_date.group(0)
             )
-            entities["expense_date"] = parsed.strftime("%d-%m-%Y")
 
     # Accept every payment label currently exposed by FinSight's transaction form.
     payment_pattern = (
@@ -5815,7 +5841,7 @@ def _prepare_multi_entities(intent, entities, request_text):
     return ent
 
 
-def supervisor_node(state: FinSightState):
+def _supervisor_node_impl(state: FinSightState):
     """
     Classify the user's request and preserve conversation context.
 
@@ -6494,7 +6520,11 @@ def supervisor_node(state: FinSightState):
 
     _scenario_amount = detect_hypothetical_spending(latest_message)
     if _scenario_amount is not None:
-        _scenario_total = float(state.get("hypothetical_spending_total", 0.0) or 0.0) + _scenario_amount
+        _base_total = (
+            0.0 if is_hypothetical_reset_request(latest_message)
+            else float(state.get("hypothetical_spending_total", 0.0) or 0.0)
+        )
+        _scenario_total = _base_total + _scenario_amount
         return {
             "intent": "budget_query",
             "entities": {
@@ -9318,6 +9348,54 @@ def supervisor_node(state: FinSightState):
     return updates
 
 
+def supervisor_node(state: FinSightState):
+    """Wrap the supervisor: release selection mode and never crash the turn."""
+    reset = {}
+
+    if state.get("transaction_resolution_status") == "needs_selection":
+        text = get_latest_user_message(state.get("messages", []))
+        if extract_selection_number(text) is None:
+            if classify_approval_response(text) in ("rejected", "cancelled"):
+                response = "Okay, I've dropped that selection. No changes were made."
+                return {
+                    "intent": "unknown", "entities": {}, "multi_requests": [],
+                    "matching_transactions": [], "selected_transaction_id": None,
+                    "selected_transaction": None,
+                    "transaction_resolution_status": "not_required",
+                    "needs_clarification": True,
+                    "response": response,
+                    "messages": [AIMessage(content=response)],
+                }
+            if len(text.split()) >= 4:  # a new request, not a pick
+                reset = {
+                    "transaction_resolution_status": "not_required",
+                    "matching_transactions": [],
+                    "selected_transaction_id": None,
+                    "selected_transaction": None,
+                }
+                state = {**state, **reset, "intent": None,
+                         "needs_clarification": False}
+
+    try:
+        result = _supervisor_node_impl(state)
+    except ValueError as error:
+        print("[SUPERVISOR VALUE ERROR]", error, flush=True)
+        response = ("I couldn't understand a date or value in that request. "
+                    "Please check it and try again.")
+        return {**reset, "intent": "unknown", "multi_requests": [],
+                "needs_clarification": True, "response": response,
+                "messages": [AIMessage(content=response)]}
+    except Exception:
+        import traceback
+        traceback.print_exc()
+        response = "Something went wrong while processing that. Please try again."
+        return {**reset, "intent": "unknown", "multi_requests": [],
+                "needs_clarification": True, "response": response,
+                "messages": [AIMessage(content=response)]}
+
+    return {**reset, **result}
+
+
 # --------------------------------------------------
 #  Transaction Search Node
 # --------------------------------------------------
@@ -9753,6 +9831,10 @@ def budget_query_node(state: FinSightState):
             return {"response": response, "messages": [AIMessage(content=response)], "needs_clarification": False}
 
         if query_type == "category_status" or category_name:
+            if not str(category_name or "").strip():
+                response = "Which category's budget would you like to check?"
+                return {"needs_clarification": True, "response": response,
+                        "messages": [AIMessage(content=response)]}
             # Resolve the category against the actual categories table.
             available_categories = get_categories()
             matching_category = next(
@@ -10116,12 +10198,6 @@ def transaction_query_node(state: FinSightState):
     # Read the original request so amount and named-month filters can be
     # applied deterministically even if the supervisor misses an entity.
     latest_user_text = get_latest_user_message(state.get("messages", []))
-
-    # Running total of hypothetical spending in this conversation.
-    hypothetical_spending_total: float
-
-    # Budget month associated with the current hypothetical scenario.
-    hypothetical_budget_month: str | None
 
     # Determine what the user wants to see.
     query_type = str(entities.get("query_type", "list")).lower()
@@ -10708,13 +10784,17 @@ def transaction_query_node(state: FinSightState):
             "messages": [AIMessage(content=response)]
         }
 
+    total_matches = len(expenses)
+
     # Handle requests for the single latest or highest transaction.
     if query_type in ("last", "highest"):
         expenses = expenses[:1]
 
     elif limit is not None:
-        # Apply a cap only when the request is recent or the user asked for it.
         expenses = expenses[:limit]
+
+    else:
+        expenses = expenses[:_MAX_DISPLAY_ROWS]
 
     # Handle cases where no matching transactions exist.
     if not expenses:
@@ -10821,6 +10901,12 @@ def transaction_query_node(state: FinSightState):
         and len(expenses) < limit
     ):
         shortfall_note = f" (you asked for {limit}, but only {len(expenses)} match)"
+    if (limit is None and query_type not in ("last", "highest")
+            and total_matches > _MAX_DISPLAY_ROWS):
+        shortfall_note = (
+            f" (showing the latest {_MAX_DISPLAY_ROWS} of {total_matches}; "
+            "narrow by date or category to see the rest)"
+        )
 
     # Prepare a compact table that is easier to scan than separate lists.
     response = (
@@ -11762,17 +11848,27 @@ def edit_preparation_node(state: FinSightState):
     field_labels = {
         "expense_name": "Expense name",
         "amount": "Amount",
-        "category_id": "Category ID",
+        "category_id": "Category",
         "expense_date": "Expense date",
         "payment_method": "Payment method",
         "notes": "Notes"
     }
 
+    category_names = {c["category_id"]: c["category_name"] for c in get_categories()}
+
+    def _show(field, value):
+        if field == "category_id":
+            return category_names.get(value, value)
+        if field == "amount":
+            try:
+                return f"₹{float(value):,.2f}"
+            except (TypeError, ValueError):
+                return value
+        return value if value not in (None, "") else "None"
+
     changes_display = "\n".join(
-        (
-            f"- {field_labels[field]}: "
-            f"{original.get(field)} → {proposed[field]}"
-        )
+        f"- {field_labels[field]}: "
+        f"{_show(field, original.get(field))} → {_show(field, proposed[field])}"
         for field in changed_fields
     )
 
