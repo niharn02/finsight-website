@@ -579,6 +579,15 @@ main [data-page="transactions"] .fs-stat:nth-child(3){border-top:2px solid #F59E
 /* Reference chart sizes (analytics.html): trend 320, weekday 224; charts fill their card width. */
 #an-week{min-height:224px;display:flex;flex-direction:column;justify-content:space-between}
 .fs-kpis>.group{min-width:0}
+/* Keep Dashboard, Transactions and Analytics KPI cards at one consistent height. */
+[data-page="dashboard"] .fs-kpis>.group,
+[data-page="transactions"] .fs-kpis>.group,
+[data-page="analytics"] .fs-kpis>.group{
+  height:9rem;
+  min-height:9rem;
+  box-sizing:border-box;
+  justify-content:space-between;
+}
 .fs-kpis .fs-bar{width:100%}
 html.dark .fs-kpis>.group:not(:first-child){background:var(--card)}
 @media(max-width:640px){.fs-chart{height:280px}}
