@@ -5135,8 +5135,22 @@ def supervisor_node(state: FinSightState):
                     entities["expense_name"] = normalize_expense_name(correction)
                     updated_fields.append("expense name")
 
-            entities[followup_state_key] = "awaiting_change_decision"
             changed_label = ", ".join(updated_fields)
+
+            # Once the user has explicitly agreed to make a change and has
+            # supplied its value, prepare a fresh review immediately. If the
+            # correction was supplied before the Yes/No decision, keep the
+            # session open and ask whether there is another change.
+            if followup_state == "awaiting_change_details":
+                entities.pop(followup_state_key, None)
+                return {
+                    "intent": "add_expense",
+                    "entities": entities,
+                    "needs_clarification": False,
+                    "response": "",
+                }
+
+            entities[followup_state_key] = "awaiting_change_decision"
             response = (
                 f"I've updated the {changed_label}. "
                 "Would you like to make another change? Reply Yes or No."
