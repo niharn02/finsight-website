@@ -5301,6 +5301,135 @@ def supervisor_node(state: FinSightState):
         return transaction_followup
 
     # --------------------------------------------------
+    # Deterministic routing for common financial requests.
+    # These are simple, structured operations and must not depend on Groq.
+    # --------------------------------------------------
+    from datetime import datetime as _det_datetime
+    from zoneinfo import ZoneInfo as _det_zone
+    _det_today = _det_datetime.now(_det_zone("Asia/Kolkata")).date()
+
+    # Category budget status takes precedence over category spending totals.
+    _budget_category = detect_analytics_category(latest_message)
+    if (
+        _budget_category
+        and re.search(r"\\bbudget\\b", latest_message, re.IGNORECASE)
+        and re.search(r"\\b(?:status|remaining|left|limit|against|utili[sz]ation|how much)\\b", latest_message, re.IGNORECASE)
+        and not re.search(r"\\b(?:set|create|update|change|edit|delete|remove)\\b", latest_message, re.IGNORECASE)
+    ):
+        _budget_month = _det_today.strftime("%m-%Y")
+        _month_match = re.search(r"\\b(0?[1-9]|1[0-2])[-/](20\\d{2})\\b", latest_message)
+        if _month_match:
+            _budget_month = f"{int(_month_match.group(1)):02d}-{_month_match.group(2)}"
+        else:
+            _named_month = re.search(
+                r"\\b(january|february|march|april|may|june|july|august|september|sept|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec)\\s+(20\\d{2})\\b",
+                latest_message, re.IGNORECASE
+            )
+            if _named_month:
+                _month_num = {name.casefold(): number for number in range(1, 13) for name in (calendar.month_name[number], calendar.month_abbr[number])}[_named_month.group(1).casefold()]
+                _budget_month = f"{_month_num:02d}-{_named_month.group(2)}"
+        return {
+            "intent": "budget_query",
+            "entities": {"query_type": "category_status", "category_name": _budget_category, "budget_month": _budget_month},
+            "needs_clarification": False, "response": ""
+        }
+
+    # Explicitly compare two named categories over the same resolved period.
+    _compare_categories = detect_analytics_categories(latest_message)
+    if len(_compare_categories) >= 2 and re.search(
+        r"\\b(?:compare|comparison|versus|vs\\.?|against)\\b", latest_message, re.IGNORECASE
+    ) and re.search(r"\\b(?:spend|spending|spent|expenses?|cost)\\b", latest_message, re.IGNORECASE):
+        _compare_start, _compare_end = _resolve_analytics_period(latest_message)
+        _compare_entities = {
+            "analytics_type": "multi_category_spending",
+            "category_names": _compare_categories,
+            "start_date": _compare_start.strftime("%d-%m-%Y"),
+            "end_date": _compare_end.strftime("%d-%m-%Y"),
+            "period_label": (
+                _compare_start.strftime("%B %Y")
+                if (_compare_start.year, _compare_start.month) == (_compare_end.year, _compare_end.month)
+                else f"{_compare_start.strftime('%d %b %Y')} – {_compare_end.strftime('%d %b %Y')}"
+            ),
+            "comparison": True,
+        }
+        return {
+            "intent": "analytics", "entities": _compare_entities,
+            "conversation_context": {
+                "active_topic": "multi_category_spending",
+                "intent": "multi_category_spending",
+                "categories": _compare_categories,
+                "period": {"start_date": _compare_entities["start_date"], "end_date": _compare_entities["end_date"], "period_label": _compare_entities["period_label"]}
+            },
+            "needs_clarification": False, "response": ""
+        }
+
+    # "Highest-value Food expenses" means individual transactions, not a
+    # category aggregate. Rank matching transactions in the transaction node.
+    _highest_category = detect_analytics_category(latest_message)
+    if (
+        _highest_category
+        and re.search(r"\\b(?:highest|largest|biggest|top)\\b", latest_message, re.IGNORECASE)
+        and re.search(r"\\b(?:value|valued|amount|expenses?|transactions?|purchases?)\\b", latest_message, re.IGNORECASE)
+    ):
+        _start, _end = _resolve_analytics_period(latest_message)
+        _limit_match = re.search(r"\\btop\\s+(\\d{1,2})\\b", latest_message, re.IGNORECASE)
+        return {
+            "intent": "transaction_query",
+            "entities": {
+                "query_type": "list", "category_name": _highest_category,
+                "start_date": _start.strftime("%d-%m-%Y"),
+                "end_date": _end.strftime("%d-%m-%Y"),
+                "period": "current_month" if (_start.year, _start.month) == (_det_today.year, _det_today.month) else "all",
+                "sort_by": "amount_desc",
+                "limit": int(_limit_match.group(1)) if _limit_match else 5,
+            },
+            "needs_clarification": False, "response": ""
+        }
+
+    # Budget creation is a write operation, but preparation and approval remain
+    # in the existing workflow. No database write occurs in this detector.
+    if re.search(r"^\\s*(?:please\\s+)?(?:set|create)\\b.*\\bbudget\\b", latest_message, re.IGNORECASE):
+        _amount_match = re.search(r"(?:₹|rs\\.?\\s*)?([\\d][\\d,]*(?:\\.\\d{1,2})?)", latest_message, re.IGNORECASE)
+        _category_names = detect_analytics_categories(latest_message)
+        _category_name = _category_names[0] if _category_names else None
+        _budget_entities = {"budget_month": _det_today.strftime("%m-%Y")}
+        if _category_name:
+            _budget_entities["category_name"] = _category_name
+        if _amount_match:
+            _budget_entities["budget_amount"] = float(_amount_match.group(1).replace(",", ""))
+        return {
+            "intent": "create_budget", "entities": _budget_entities,
+            "needs_clarification": not bool(_category_name and _amount_match),
+            "response": ""
+        }
+
+    # Factual daily allowance is a budget calculation, not personalised
+    # financial advice. Requests asking what is "safe" are stopped by the
+    # existing financial-advice safety guard before reaching this code.
+    if re.search(r"\\b(?:daily spending allowance|daily budget allowance|allowance per day|remaining budget per day)\\b", latest_message, re.IGNORECASE):
+        return {
+            "intent": "budget_query",
+            "entities": {"query_type": "daily_guidance", "budget_month": _det_today.strftime("%m-%Y")},
+            "needs_clarification": False, "response": ""
+        }
+
+    _scenario_amount = detect_hypothetical_spending(latest_message)
+    if _scenario_amount is not None:
+        _scenario_total = float(state.get("hypothetical_spending_total", 0.0) or 0.0) + _scenario_amount
+        return {
+            "intent": "budget_query",
+            "entities": {
+                "query_type": "spending_scenario",
+                "budget_month": _det_today.strftime("%m-%Y"),
+                "additional_amount": _scenario_amount,
+                "cumulative_additional_amount": _scenario_total,
+            },
+            "hypothetical_spending_total": _scenario_total,
+            "hypothetical_budget_month": _det_today.strftime("%m-%Y"),
+            "needs_clarification": False, "response": ""
+        }
+
+    # --------------------------------------------------
     # Advanced analytics: yearly, year-over-year, week/month trends, weekday
     # patterns, spending insights and budget analysis. Resolved
     # deterministically before the other detectors and before the LLM.
