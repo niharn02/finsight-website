@@ -1234,9 +1234,9 @@ def analytics_node(state: FinSightState):
                 if selected:
                     item = selected[0]
                     response = (
-                        f"**{requested_method} Spending — {period_label}**\\n\\n"
-                        f"- Total spent: ₹{float(item.get('total_spending') or 0):,.2f}\\n"
-                        f"- Transactions: {int(item.get('transaction_count') or 0)}\\n"
+                        f"**{requested_method} Spending — {period_label}**\n\n"
+                        f"- Total spent: ₹{float(item.get('total_spending') or 0):,.2f}\n"
+                        f"- Transactions: {int(item.get('transaction_count') or 0)}\n"
                         f"- Share of total spending: {float(item.get('percentage') or 0):.2f}%"
                     )
                 else:
