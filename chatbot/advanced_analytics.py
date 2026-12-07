@@ -1113,7 +1113,7 @@ def _year_comparison(entities, today, rows):
 def _week_over_week(entities, today, rows):
     category = entities.get("category_name")
 
-    if entities.get("period_mode"):
+    if entities.get("period_mode") is True or entities.get("period_mode") == "calendar_period":
         start = _dmy(entities["start_date"])
         end = min(_dmy(entities["end_date"]), today)
         label = entities.get("period_label") or _label_range(start, end)
