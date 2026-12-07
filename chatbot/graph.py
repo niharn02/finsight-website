@@ -3515,6 +3515,12 @@ def _parse_add_expense_details(message, existing=None):
                 r"(?<![A-Za-z0-9_])" + re.escape(matched_category) + r"(?![A-Za-z0-9_])",
                 " ", candidate, flags=re.IGNORECASE
             )
+        # Remove a bare amount token too (for example, "Medicines 5000
+        # under Utilities"). The amount has already been captured separately.
+        candidate = re.sub(
+            r"(?<![\w./-])(?:₹\s*)?[\d][\d,]*(?:\.\d{1,2})?(?![\w./-])",
+            " ", candidate
+        )
         candidate = re.sub(
             r"\b(?:add|record|log|save|a|an|the|expense|transaction|purchase|"
             r"paid|pay|using|via|with|by|payment|method|category|under|in|for|"

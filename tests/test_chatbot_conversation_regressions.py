@@ -16,6 +16,11 @@ def test_add_expense_with_upi_is_not_misrouted_to_payment_analytics(monkeypatch)
         "get_chat_model",
         lambda: (_ for _ in ()).throw(AssertionError("LLM should not be called")),
     )
+    monkeypatch.setattr(
+        graph,
+        "get_categories",
+        lambda: [{"category_id": 4, "category_name": "Utilities"}],
+    )
     message = (
         "Add an expense Medicines 5000 under Utilities for yesterday "
         "and payment method UPI."
