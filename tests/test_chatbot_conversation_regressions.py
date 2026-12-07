@@ -225,6 +225,7 @@ def test_upi_and_credit_card_comparison_is_detected():
 
 
 def test_compound_top_expenses_and_average_daily_spending_are_split(monkeypatch):
+    monkeypatch.setattr(graph, "get_categories", lambda: [])
     monkeypatch.setattr(
         graph,
         "get_chat_model",
@@ -240,6 +241,7 @@ def test_compound_top_expenses_and_average_daily_spending_are_split(monkeypatch)
 
 
 def test_compound_total_and_highest_category_are_split(monkeypatch):
+    monkeypatch.setattr(graph, "get_categories", lambda: [])
     monkeypatch.setattr(
         graph,
         "get_chat_model",
@@ -280,3 +282,43 @@ def test_payment_method_comparison_node_uses_database_analytics(monkeypatch):
     assert "₹1,200.00" in result["response"]
     assert "₹800.00" in result["response"]
     assert "₹400.00" in result["response"]
+
+
+def test_monthly_total_comparison_detects_overall_spending_question():
+    from datetime import date
+
+    result = graph.detect_monthly_total_comparison_request(
+        "Did my spending increase or decrease compared with last month?",
+        today=date(2026, 12, 7),
+    )
+    assert result is not None
+    assert result["analytics_type"] == "monthly_total_comparison"
+    assert result["current_month"] == "12-2026"
+    assert result["previous_month"] == "11-2026"
+
+
+def test_monthly_total_comparison_reports_total_not_category_change(monkeypatch):
+    monkeypatch.setattr(
+        graph,
+        "compare_monthly_spending",
+        lambda current_month, previous_month: {
+            "current_total": 12465,
+            "previous_total": 10000,
+            "spending_difference": 2465,
+            "percentage_change": 24.65,
+        },
+    )
+    result = graph.analytics_node({
+        "entities": {
+            "analytics_type": "monthly_total_comparison",
+            "current_month": "12-2026",
+            "previous_month": "11-2026",
+        },
+        "messages": [
+            HumanMessage(content="Did my spending increase compared with last month?")
+        ],
+    })
+    assert "increased" in result["response"]
+    assert "₹2,465.00" in result["response"]
+    assert "₹12,465.00" in result["response"]
+    assert "₹10,000.00" in result["response"]
