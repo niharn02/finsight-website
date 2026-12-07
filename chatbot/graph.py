@@ -6374,9 +6374,15 @@ def supervisor_node(state: FinSightState):
 
     # "Show Food transactions" / "Show my Food expenses" are listing requests.
     # Without this they were swallowed by the category-total detectors.
+    _expense_name_listing = bool(re.search(
+        r"\bexpenses?\s+for\s+(?!this\s+month\b|last\s+month\b|"
+        r"previous\s+month\b|current\s+month\b|this\s+week\b|"
+        r"last\s+week\b|this\s+year\b|last\s+year\b)\S+",
+        latest_message, re.IGNORECASE,
+    ))
     _wants_listing = bool(re.search(
         r"\b(?:transactions?|purchases?)\b", latest_message, re.IGNORECASE
-    )) or (
+    )) or _expense_name_listing or (
         bool(detect_analytics_category(latest_message))
         and re.search(r"\b(?:show|list|find|display|search)\b.*\bexpenses?\b",
                       latest_message, re.IGNORECASE)
