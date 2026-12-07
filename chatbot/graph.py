@@ -954,6 +954,46 @@ def analytics_node(state: FinSightState):
     end_date = entities.get("end_date")
     period_label = entities.get("period_label")
 
+    # Overall month-over-month spending comparison. Reuse the established
+    # Python analytics calculation and report the actual total movement.
+    if analytics_type == "monthly_total_comparison":
+        try:
+            comparison = compare_monthly_spending(
+                current_month=entities["current_month"],
+                previous_month=entities["previous_month"],
+            )
+            current_total = float(comparison["current_total"] or 0)
+            previous_total = float(comparison["previous_total"] or 0)
+            difference = float(comparison["spending_difference"] or 0)
+            current_label = _dt.datetime.strptime(
+                entities["current_month"], "%m-%Y"
+            ).strftime("%B %Y")
+            previous_label = _dt.datetime.strptime(
+                entities["previous_month"], "%m-%Y"
+            ).strftime("%B %Y")
+            if difference > 0:
+                movement = f"increased by **₹{difference:,.2f}**"
+            elif difference < 0:
+                movement = f"decreased by **₹{abs(difference):,.2f}**"
+            else:
+                movement = "remained unchanged"
+            response = (
+                f"Your total spending **{movement}** compared with last month.\n\n"
+                f"- **{current_label}:** ₹{current_total:,.2f}\n"
+                f"- **{previous_label}:** ₹{previous_total:,.2f}"
+            )
+            percentage = comparison.get("percentage_change")
+            if percentage is not None:
+                response += f"\n- **Change:** {abs(float(percentage)):.2f}%"
+        except Exception as error:
+            print("[MONTHLY TOTAL COMPARISON ERROR]", str(error), flush=True)
+            response = "I couldn't compare your total spending with last month. Please try again."
+        return {
+            "response": response,
+            "messages": [AIMessage(content=response)],
+            "needs_clarification": False,
+        }
+
     # Advanced analytics are answered by chatbot.advanced_analytics.
     # Every figure is calculated in Python; the LLM never calculates.
     if analytics_type in ADVANCED_ANALYTICS_TYPES:
@@ -5249,6 +5289,7 @@ _KNOWN_ANALYTICS_TYPES = {
     "category_percentages", "weekly_highest", "weekly_summary",
     "multi_category_spending", "category_spending",
     "payment_method_comparison", "weekly_period_comparison",
+    "monthly_total_comparison",
 }
 
 
@@ -5553,6 +5594,15 @@ def detect_payment_method_comparison_request(message, today=None):
 
 def _deterministic_read_only_request(message):
     """Classify supported read-only analytics without relying on Groq JSON."""
+    monthly_comparison = detect_monthly_total_comparison_request(message)
+    if monthly_comparison:
+        return {
+            "intent": "analytics",
+            "entities": monthly_comparison,
+            "needs_clarification": False,
+            "response": "",
+        }
+
     week_comparison = detect_week_period_comparison_request(message)
     if week_comparison:
         return {
