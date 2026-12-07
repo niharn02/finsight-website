@@ -3425,7 +3425,8 @@ def _parse_add_expense_details(message, existing=None):
     lowered = text.casefold()
     today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
 
-    # Resolve dates from the original request or a short reply such as "yesterday".
+    # Resolve dates from the original request or short corrections such as
+    # "yesterday", "05-12-2026", "05/12/2026", or "05 dec".
     if re.search(r"\bday\s+before\s+yesterday\b", lowered):
         entities["expense_date"] = (today - timedelta(days=2)).strftime("%d-%m-%Y")
     elif re.search(r"\byesterday\b", lowered):
@@ -3433,10 +3434,29 @@ def _parse_add_expense_details(message, existing=None):
     elif re.search(r"\btoday\b", lowered):
         entities["expense_date"] = today.strftime("%d-%m-%Y")
     else:
-        date_match = re.search(r"\b(\d{1,2})[-/](\d{1,2})[-/](\d{4})\b", text)
-        if date_match:
-            day, month, year = map(int, date_match.groups())
+        numeric_date = re.search(
+            r"\b(\d{1,2})[-/](\d{1,2})[-/](\d{4})\b", text
+        )
+        named_date = re.search(
+            r"\b(\d{1,2})(?:st|nd|rd|th)?\s+"
+            r"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|"
+            r"jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|"
+            r"oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+            r"(?:\s+(\d{4}))?\b",
+            text, re.IGNORECASE
+        )
+        if numeric_date:
+            day, month, year = map(int, numeric_date.groups())
             entities["expense_date"] = datetime(year, month, day).strftime("%d-%m-%Y")
+        elif named_date:
+            day = int(named_date.group(1))
+            month_text = named_date.group(2)
+            year = int(named_date.group(3) or today.year)
+            parsed = datetime.strptime(
+                f"{day} {month_text} {year}",
+                "%d %B %Y" if len(month_text) > 3 else "%d %b %Y"
+            )
+            entities["expense_date"] = parsed.strftime("%d-%m-%Y")
 
     # Accept every payment label currently exposed by FinSight's transaction form.
     payment_pattern = (
@@ -3506,9 +3526,14 @@ def _parse_add_expense_details(message, existing=None):
         )
         candidate = re.sub(
             r"\b(?:day\s+before\s+yesterday|yesterday|today|tomorrow|"
-            r"\d{1,2}[-/]\d{1,2}[-/]\d{4})\b",
+            r"\d{1,2}[-/]\d{1,2}[-/]\d{4}|"
+            r"\d{1,2}(?:st|nd|rd|th)?\s+"
+            r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|"
+            r"jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|"
+            r"oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?:\s+\d{4})?)\b",
             " ", candidate, flags=re.IGNORECASE
         )
+        candidate = re.sub(r"\bdate\s*[:=]?\s*", " ", candidate, flags=re.IGNORECASE)
         candidate = re.sub(payment_pattern, " ", candidate, flags=re.IGNORECASE)
         if matched_category:
             candidate = re.sub(
