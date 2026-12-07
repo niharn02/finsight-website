@@ -452,6 +452,8 @@ _WEEKDAY_RE = re.compile(
     r"|\b(?:spending|expenses?|spend)\s+(?:by|on)\s+(?:weekday|day)s?\b"
     r"|\bdo\s+i\s+spend\s+more\s+on\s+(?:weekends?|weekdays?)\b"
     r"|\bweekend\s+(?:spending|expenses?)\b"
+    r"|\bweekly\s+spending\s+patterns?\b"
+    r"|\bweekly\s+patterns?\s+of\s+(?:my\s+)?spending\b"
 )
 _INSIGHTS_RE = re.compile(
     r"\binsights?\b|\bobservations?\b|\bhighlights?\b"
@@ -601,7 +603,7 @@ def _detect_weekday_analysis(low, text, today, resolve_period):
 
 
 def _detect_spending_insights(low, text, today, resolve_period):
-    if not _INSIGHTS_RE.search(low):
+    if not _INSIGHTS_RE.search(low) or _WEEKDAY_RE.search(low):
         return None
     if re.search(r"\bbudgets?\b", low):
         return None  # budget_analysis owns "budget insights"
