@@ -5580,6 +5580,18 @@ def _deterministic_read_only_request(message):
             "response": "",
         }
 
+    # Leave explicit single-category totals to the established category
+    # handler below; the generic total-spending detector also matches them.
+    requested_category = detect_analytics_category(message)
+    category_total_question = bool(re.search(
+        r"\b(?:how\s+much\s+(?:have|did)\s+i\s+spent?|"
+        r"what\s+did\s+i\s+spend|show\s+(?:me\s+)?(?:my\s+)?)\b",
+        str(message or ""),
+        re.IGNORECASE,
+    ))
+    if requested_category and category_total_question:
+        return None
+
     detected = detect_period_analytics_request(message)
     if detected:
         return {
