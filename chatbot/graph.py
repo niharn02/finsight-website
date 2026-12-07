@@ -1224,6 +1224,28 @@ def analytics_node(state: FinSightState):
         try:
             result = get_payment_method_analysis(start_date, end_date)
             methods = result.get("payment_methods", [])
+            requested_method = entities.get("payment_method")
+            if requested_method:
+                selected = [
+                    item for item in methods
+                    if str(item.get("payment_method") or "").casefold()
+                    == str(requested_method).casefold()
+                ]
+                if selected:
+                    item = selected[0]
+                    response = (
+                        f"**{requested_method} Spending — {period_label}**\\n\\n"
+                        f"- Total spent: ₹{float(item.get('total_spending') or 0):,.2f}\\n"
+                        f"- Transactions: {int(item.get('transaction_count') or 0)}\\n"
+                        f"- Share of total spending: {float(item.get('percentage') or 0):.2f}%"
+                    )
+                else:
+                    response = f"No {requested_method} transactions were recorded in {period_label}."
+                return {
+                    "response": response,
+                    "messages": [AIMessage(content=response)],
+                    "needs_clarification": False
+                }
 
             # Rank by transaction count only when the user asks which method
             # they use most; otherwise retain the spending-value ranking.
@@ -5383,10 +5405,10 @@ def supervisor_node(state: FinSightState):
 
     # Payment-method totals and shares are deterministic database analytics.
     _payment_match = re.search(
-        r"\\b(?:through|using|via|paid\\s+with)\\s+(UPI|Cash|Credit\\s+Card|Debit\\s+Card|Net\\s+Banking|Internet\\s+Banking)\\b",
+        r"\b(?:through|using|via|paid\s+with)\s+(UPI|Cash|Credit\s+Card|Debit\s+Card|Net\s+Banking|Internet\s+Banking)\b",
         latest_message, re.IGNORECASE
     )
-    if _payment_match and re.search(r"\\b(?:spend|spent|spending|expenses?|percentage|percent|analysis|breakdown)\\b", latest_message, re.IGNORECASE):
+    if _payment_match and re.search(r"\b(?:spend|spent|spending|expenses?|percentage|percent|analysis|breakdown)\b", latest_message, re.IGNORECASE):
         _payment_start, _payment_end = _resolve_analytics_period(latest_message)
         _payment_label = (
             _payment_start.strftime("%B %Y")
