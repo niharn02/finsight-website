@@ -385,3 +385,64 @@ def test_medicines_expense_search_routes_to_transaction_query(monkeypatch):
     assert result["intent"] == "transaction_query"
     assert result["entities"]["expense_name"] == "medicines"
 
+
+
+def test_weekly_spending_pattern_does_not_append_monthly_insights():
+    from datetime import date
+    from chatbot.advanced_analytics import detect_advanced_analytics_requests
+
+    requests = detect_advanced_analytics_requests(
+        "Show my weekly spending pattern.",
+        today=date(2026, 12, 7),
+    )
+    assert [item["analytics_type"] for item in requests] == ["week_over_week"]
+
+
+def test_category_rank_detects_has_the_highest_spending():
+    result = graph.detect_category_rank_request(
+        "Which category has the highest spending?"
+    )
+    assert result is not None
+    assert result["analytics_type"] == "category_rank"
+    assert result["rank"] == 1
+
+
+def test_category_breakdown_followed_by_last_month_is_two_period_requests(monkeypatch):
+    from datetime import date
+    monkeypatch.setattr(
+        graph,
+        "_resolve_analytics_period",
+        lambda message, today=None: (
+            date(2026, 12, 1), date(2026, 12, 7)
+        ) if "this month" in str(message).casefold() else (
+            date(2026, 11, 1), date(2026, 11, 30)
+        ),
+    )
+    result = graph._classify_compound_message(
+        "Show my category-wise spending for this month followed by and last month?"
+    )
+    assert result is not None
+    requests = result["multi_requests"]
+    assert len(requests) == 2
+    assert [item["entities"]["analytics_type"] for item in requests] == [
+        "category_percentages", "category_percentages"
+    ]
+    assert requests[0]["entities"]["start_date"] == "01-12-2026"
+    assert requests[1]["entities"]["start_date"] == "01-11-2026"
+    assert requests[1]["entities"]["end_date"] == "30-11-2026"
+
+
+def test_compound_remaining_budget_and_highest_spending_category_routes_rank(monkeypatch):
+    monkeypatch.setattr(graph, "get_categories", lambda: [])
+    monkeypatch.setattr(
+        graph,
+        "get_chat_model",
+        lambda: (_ for _ in ()).throw(AssertionError("LLM should not be called")),
+    )
+    result = graph._classify_compound_message(
+        "What is my remaining budget and which category has the highest spending?"
+    )
+    assert result is not None
+    assert len(result["multi_requests"]) == 2
+    assert result["multi_requests"][0]["intent"] == "budget_query"
+    assert result["multi_requests"][1]["entities"]["analytics_type"] == "category_rank"
