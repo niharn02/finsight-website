@@ -169,8 +169,11 @@ def test_spending_insights_are_grouped_into_overview_and_highlights(monkeypatch)
         },
         today=TODAY,
     )
-    assert "**Overview**" in response
-    assert "**Highlights**" in response
+    assert "## At a glance" in response
+    assert "## Spending highlights" in response
+    assert "## Spending patterns" in response
+    assert "•" in response
+    assert "**Overview**" not in response
 
 
 
