@@ -2094,8 +2094,9 @@ def analytics_node(state: FinSightState):
                 ""
             ]
 
-            # Keep track of the combined spending across these categories.
+            # Keep each category total so comparisons can show the difference.
             combined_spending = 0.0
+            category_totals = {}
 
             # Calculate spending separately for every requested category.
             for category_name in category_names:
@@ -2132,6 +2133,7 @@ def analytics_node(state: FinSightState):
 
                 # Add this category's amount to the combined total.
                 combined_spending += category_spending
+                category_totals[category_name] = category_spending
 
                 # Prepare a readable result for this category.
                 category_line = (
@@ -2145,12 +2147,28 @@ def analytics_node(state: FinSightState):
 
                 response_lines.append(category_line)
 
-            # Display the combined total for the requested categories.
-            response_lines.extend([
-                "",
-                f"**Total across these categories: "
-                f"₹{combined_spending:,.2f}**"
-            ])
+            if entities.get("comparison") and len(category_names) == 2:
+                first_name, second_name = category_names
+                first_total = category_totals[first_name]
+                second_total = category_totals[second_name]
+                difference = abs(first_total - second_total)
+                if first_total > second_total:
+                    comparison_text = f"**{first_name}** is higher by ₹{difference:,.2f}."
+                elif second_total > first_total:
+                    comparison_text = f"**{second_name}** is higher by ₹{difference:,.2f}."
+                else:
+                    comparison_text = "Both categories have the same spending."
+                if second_total > 0.005:
+                    percentage = difference / second_total * 100
+                    comparison_text += f" That is {percentage:.1f}% more than {second_name}." if first_total > second_total else ""
+                response_lines.extend(["", comparison_text])
+            else:
+                # Display the combined total for a non-comparison multi-category query.
+                response_lines.extend([
+                    "",
+                    f"**Total across these categories: "
+                    f"₹{combined_spending:,.2f}**"
+                ])
 
             # Combine all result lines into one chatbot response.
             response = "\n".join(response_lines)
