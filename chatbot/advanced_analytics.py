@@ -1482,14 +1482,33 @@ def _spending_insights(entities, today, rows):
             text += f"; {len(over)} categor{'y is' if len(over) == 1 else 'ies are'} over budget." if over else "; no category is over budget."
             insights.append(text)
 
-    # Group the same calculated insights into a compact, scannable report.
+    # Present the already-calculated facts in clear, separate sections.
+    # Keep calculations and source data unchanged; this is formatting only.
     overview_lines = insights[:2]
     detail_lines = insights[2:]
-    lines = [title, "", "**Overview**"]
-    lines.extend(f"- {item}" for item in overview_lines)
-    if detail_lines:
-        lines.extend(["", "**Highlights**"])
-        lines.extend(f"- {item}" for item in detail_lines)
+    budget_lines = [item for item in detail_lines if item.startswith("Budget:")]
+    pattern_lines = [
+        item for item in detail_lines
+        if item.startswith("Highest-spending day:")
+        or "is the most-used payment method" in item
+        or item.startswith("Most frequent expense:")
+    ]
+    highlight_lines = [
+        item for item in detail_lines
+        if item not in budget_lines and item not in pattern_lines
+    ]
+
+    lines = [title, "", "## At a glance"]
+    lines.extend(f"• {item}" for item in overview_lines)
+    if highlight_lines:
+        lines.extend(["", "## Spending highlights"])
+        lines.extend(f"• {item}" for item in highlight_lines)
+    if pattern_lines:
+        lines.extend(["", "## Spending patterns"])
+        lines.extend(f"• {item}" for item in pattern_lines)
+    if budget_lines:
+        lines.extend(["", "## Budget status"])
+        lines.extend(f"• {item}" for item in budget_lines)
     return "\n".join(lines)
 
 
