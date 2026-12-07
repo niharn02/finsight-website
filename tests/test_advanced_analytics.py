@@ -171,3 +171,15 @@ def test_spending_insights_are_grouped_into_overview_and_highlights(monkeypatch)
     )
     assert "**Overview**" in response
     assert "**Highlights**" in response
+
+
+
+def test_weekly_spending_pattern_routes_to_weekday_analysis(monkeypatch):
+    monkeypatch.setattr(aa, "get_categories", lambda: [])
+    found = aa.detect_advanced_analytics_requests(
+        "Show my weekly spending pattern.", today=TODAY
+    )
+    assert len(found) == 1
+    assert found[0]["analytics_type"] == "weekday_analysis"
+    assert found[0]["start_date"] == "04-09-2026"
+    assert found[0]["end_date"] == "03-12-2026"
