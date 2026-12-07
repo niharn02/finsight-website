@@ -322,3 +322,55 @@ def test_monthly_total_comparison_reports_total_not_category_change(monkeypatch)
     assert "₹2,465.00" in result["response"]
     assert "₹12,465.00" in result["response"]
     assert "₹10,000.00" in result["response"]
+
+def test_expense_name_search_supports_expenses_for_phrase(monkeypatch):
+    monkeypatch.setattr(
+        graph,
+        "get_categories",
+        lambda: [
+            {"category_id": 1, "category_name": "Food"},
+            {"category_id": 2, "category_name": "Healthcare"},
+        ],
+    )
+    result = graph.detect_transaction_filter_request(
+        "Show my expenses for medicines"
+    )
+    assert result is not None
+    assert result["expense_name"] == "medicines"
+    assert "category_name" not in result
+
+
+def test_weekly_spending_pattern_means_week_over_week_not_weekday():
+    from datetime import date
+
+    requests = graph.detect_advanced_analytics_requests(
+        "Show my weekly spending pattern.",
+        today=date(2026, 12, 7),
+    )
+    assert len(requests) == 1
+    assert requests[0]["analytics_type"] == "week_over_week"
+    assert requests[0]["weeks"] == 4
+
+
+def test_month_followup_preserves_previous_category_breakdown():
+    from datetime import date
+    from unittest.mock import patch
+
+    with patch.object(graph, "_resolve_analytics_period") as resolve:
+        resolve.return_value = (date(2026, 11, 1), date(2026, 11, 30))
+        result = graph.resolve_analytics_period_followup(
+            "and last month?",
+            "analytics",
+            {
+                "analytics_type": "category_percentages",
+                "start_date": "01-12-2026",
+                "end_date": "07-12-2026",
+                "period_label": "December 2026",
+            },
+        )
+    assert result is not None
+    assert result["analytics_type"] == "category_percentages"
+    assert result["start_date"] == "01-11-2026"
+    assert result["end_date"] == "30-11-2026"
+    assert result["period_label"] == "November 2026"
+
