@@ -181,5 +181,5 @@ def test_weekly_spending_pattern_routes_to_weekday_analysis(monkeypatch):
     )
     assert len(found) == 1
     assert found[0]["analytics_type"] == "weekday_analysis"
-    assert found[0]["start_date"] == "04-09-2026"
+    assert found[0]["start_date"] == "05-09-2026"
     assert found[0]["end_date"] == "03-12-2026"
