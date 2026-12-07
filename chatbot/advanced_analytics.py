@@ -435,7 +435,8 @@ _WOW_RE = re.compile(
     r"|\b(?:compare|comparison\s+of)\s+(?:my\s+)?(?:last|past)\s+\w+\s+weeks\b"
     r"|\b(?:last|previous)\s+week\s+(?:vs\.?|versus|compared\s+(?:to|with))\s+"
     r"(?:the\s+)?(?:week\s+before|two\s+weeks\s+ago|previous\s+week)\b"
-    r"|\bweekly\s+spending\s+patterns?\b"
+    r"|\bweekly\s+spending(?:\s+patterns?)?\b"
+    r"|\bweek[- ]by[- ]week\s+(?:spending|expenses?)\b"
     r"|\bweekly\s+patterns?\s+of\s+(?:my\s+)?spending\b"
 )
 _MOM_RE = re.compile(
@@ -541,6 +542,25 @@ def _detect_week_over_week(low, text, today, resolve_period):
         low,
     ):
         return None
+
+    # Weekly spending patterns are calendar-period reports, not rolling
+    # last-four-weeks comparisons. Omitted periods default to this month.
+    if re.search(
+        r"\bweekly\s+spending(?:\s+patterns?)?\b"
+        r"|\bweekly\s+patterns?\s+of\s+(?:my\s+)?spending\b"
+        r"|\bweek[- ]by[- ]week\s+(?:spending|expenses?)\b",
+        low,
+    ):
+        start, end, label = _single_period(text, today, resolve_period)
+        return {
+            "analytics_type": "week_over_week",
+            "weeks": 4,
+            "period_mode": True,
+            "start_date": _fmt(start),
+            "end_date": _fmt(end),
+            "period_label": label,
+        }
+
     count = 4
     match = re.search(rf"\b(?:last|past)\s+({_NUMBER_TOKEN})\s+weeks\b", low)
     if match:
@@ -1080,8 +1100,54 @@ def _year_comparison(entities, today, rows):
 
 
 def _week_over_week(entities, today, rows):
-    count = max(2, min(int(entities.get("weeks") or 4), 26))
     category = entities.get("category_name")
+
+    if entities.get("period_mode"):
+        start = _dmy(entities["start_date"])
+        end = min(_dmy(entities["end_date"]), today)
+        label = entities.get("period_label") or _label_range(start, end)
+        title = _title("Weekly Spending Pattern", category, label)
+        if start > end:
+            return f"{title}\n\nNo expenses were recorded in this period."
+
+        weeks = []
+        week_start = start - timedelta(days=start.weekday())
+        while week_start <= end:
+            week_end = week_start + timedelta(days=6)
+            bucket_start = max(start, week_start)
+            bucket_end = min(end, week_end)
+            scoped = _slice(rows, bucket_start, bucket_end, category)
+            weeks.append({
+                "start": bucket_start,
+                "end": bucket_end,
+                "total": _total(scoped),
+                "count": len(scoped),
+            })
+            week_start += timedelta(days=7)
+
+        if all(week["count"] == 0 for week in weeks):
+            return f"{title}\n\nNo expenses were recorded in this period."
+
+        lines = [title, ""]
+        for week in weeks:
+            lines.append(
+                f"- **{week['start'].strftime('%d %b')} – {week['end'].strftime('%d %b')}**: "
+                f"{_money(week['total'])} ({_plural(week['count'], 'transaction')})"
+            )
+        total = sum(week["total"] for week in weeks)
+        transaction_count = sum(week["count"] for week in weeks)
+        highest = max(weeks, key=lambda week: week["total"])
+        lines += [
+            "",
+            f"- **Total spending:** {_money(total)}",
+            f"- **Transactions:** {transaction_count}",
+            f"- **Average per week:** {_money(total / len(weeks))}",
+            f"- **Highest-spending week:** {highest['start'].strftime('%d %b')} – "
+            f"{highest['end'].strftime('%d %b')} ({_money(highest['total'])})",
+        ]
+        return "\n".join(lines)
+
+    count = max(2, min(int(entities.get("weeks") or 4), 26))
     title = _title("Week over Week", category, f"Last {count} weeks")
 
     current_start = today - timedelta(days=today.weekday())
