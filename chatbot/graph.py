@@ -5440,7 +5440,8 @@ def _prepare_multi_entities(intent, entities, request_text):
     return ent
 
 
-def supervisor_node(state: FinSightState):    """
+def supervisor_node(state: FinSightState):
+    """
     Classify the user's request and preserve conversation context.
 
     If the chatbot is waiting for a transaction selection, interpret
