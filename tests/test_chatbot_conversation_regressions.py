@@ -521,3 +521,96 @@ def test_weekly_spending_pattern_report_groups_only_requested_dates():
     assert "₹200.00" in response
     assert "₹900.00" not in response
     assert "01 Dec" not in response
+
+
+
+def test_weekly_pattern_defaults_to_current_calendar_month():
+    from datetime import date
+    from chatbot import advanced_analytics
+
+    today = date(2026, 12, 7)
+    requests = advanced_analytics.detect_advanced_analytics_requests(
+        "Show my weekly spending pattern",
+        resolve_period=graph._resolve_analytics_period,
+        today=today,
+    )
+    assert len(requests) == 1
+    item = requests[0]
+    assert item["analytics_type"] == "week_over_week"
+    assert item["period_mode"]
+    assert item["start_date"] == "01-12-2026"
+    assert item["end_date"] == "07-12-2026"
+    assert item["period_label"] == "December 2026"
+
+
+def test_weekly_pattern_last_month_uses_only_previous_calendar_month():
+    from datetime import date
+    from chatbot import advanced_analytics
+
+    today = date(2026, 12, 7)
+    requests = advanced_analytics.detect_advanced_analytics_requests(
+        "Show my weekly spending pattern for last month",
+        resolve_period=graph._resolve_analytics_period,
+        today=today,
+    )
+    assert len(requests) == 1
+    item = requests[0]
+    assert item["analytics_type"] == "week_over_week"
+    assert item["start_date"] == "01-11-2026"
+    assert item["end_date"] == "30-11-2026"
+    assert item["period_label"] == "November 2026"
+
+
+def test_weekly_pattern_named_month_and_year_is_resolved():
+    from datetime import date
+    from chatbot import advanced_analytics
+
+    requests = advanced_analytics.detect_advanced_analytics_requests(
+        "Show my weekly spending pattern for November 2026",
+        resolve_period=graph._resolve_analytics_period,
+        today=date(2026, 12, 7),
+    )
+    assert len(requests) == 1
+    assert requests[0]["start_date"] == "01-11-2026"
+    assert requests[0]["end_date"] == "30-11-2026"
+
+
+def test_weekly_pattern_date_range_is_preserved():
+    from datetime import date
+    from chatbot import advanced_analytics
+
+    requests = advanced_analytics.detect_advanced_analytics_requests(
+        "Show my weekly spending pattern from 1 November 2026 to 20 November 2026",
+        resolve_period=graph._resolve_analytics_period,
+        today=date(2026, 12, 7),
+    )
+    assert len(requests) == 1
+    assert requests[0]["start_date"] == "01-11-2026"
+    assert requests[0]["end_date"] == "20-11-2026"
+
+
+def test_weekly_pattern_response_buckets_are_clipped_to_requested_month():
+    from datetime import date
+    from chatbot import advanced_analytics
+
+    rows = [
+        {"date": date(2026, 10, 31), "amount": 999.0, "category": "Food"},
+        {"date": date(2026, 11, 1), "amount": 100.0, "category": "Food"},
+        {"date": date(2026, 11, 8), "amount": 200.0, "category": "Food"},
+        {"date": date(2026, 11, 30), "amount": 300.0, "category": "Food"},
+        {"date": date(2026, 12, 1), "amount": 888.0, "category": "Food"},
+    ]
+    response = advanced_analytics._week_over_week(
+        {
+            "period_mode": True,
+            "start_date": "01-11-2026",
+            "end_date": "30-11-2026",
+            "period_label": "November 2026",
+        },
+        date(2026, 12, 7),
+        rows,
+    )
+    assert "November 2026" in response
+    assert "₹999.00" not in response
+    assert "₹888.00" not in response
+    assert "₹600.00" in response
