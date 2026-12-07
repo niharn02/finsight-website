@@ -371,3 +371,17 @@ def test_month_followup_preserves_previous_category_breakdown():
     assert result["start_date"] == "01-11-2026"
     assert result["end_date"] == "30-11-2026"
     assert result["period_label"] == "November 2026"
+
+def test_medicines_expense_search_routes_to_transaction_query(monkeypatch):
+    monkeypatch.setattr(graph, "get_categories", lambda: [])
+    monkeypatch.setattr(
+        graph,
+        "get_chat_model",
+        lambda: (_ for _ in ()).throw(AssertionError("LLM should not be called")),
+    )
+    result = graph.supervisor_node({
+        "messages": [HumanMessage(content="Show my expenses for medicines")]
+    })
+    assert result["intent"] == "transaction_query"
+    assert result["entities"]["expense_name"] == "medicines"
+
