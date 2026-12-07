@@ -5084,6 +5084,71 @@ def supervisor_node(state: FinSightState):
         latest_message = get_latest_user_message(messages)
         decision = classify_approval_response(latest_message)
 
+        # For a rejected add-expense proposal, accept concise corrections
+        # without requiring the user to name the field. Numeric replies map
+        # to amount; dates, payment methods and categories are parsed
+        # explicitly; other plain text is treated as the replacement name.
+        # This branch runs only inside the active add-expense correction flow.
+        if (
+            followup_kind == "add"
+            and followup_state in ("awaiting_change_decision", "awaiting_change_details")
+            and not (
+                followup_state == "awaiting_change_decision"
+                and decision in ("approved", "rejected", "cancelled")
+            )
+        ):
+            correction = latest_message.strip()
+            updated_fields = []
+            corrected_amount = detect_amount_only(correction)
+
+            if corrected_amount is not None:
+                if corrected_amount <= 0:
+                    response = "Please enter an amount greater than zero."
+                    return {
+                        "intent": "add_expense",
+                        "entities": entities,
+                        "needs_clarification": True,
+                        "response": response,
+                        "messages": [AIMessage(content=response)],
+                    }
+                entities["amount"] = corrected_amount
+                updated_fields.append("amount")
+            else:
+                parsed_correction = _parse_add_expense_details(correction, {})
+                for field in ("expense_date", "payment_method", "category", "notes"):
+                    if parsed_correction.get(field) is not None:
+                        entities[field] = parsed_correction[field]
+                        updated_fields.append(field)
+
+                # A short unlabelled text reply such as "breakyy" is the
+                # replacement expense name, not a new expense request.
+                if not updated_fields:
+                    if not correction:
+                        response = "Please tell me the detail you would like to change."
+                        return {
+                            "intent": "add_expense",
+                            "entities": entities,
+                            "needs_clarification": True,
+                            "response": response,
+                            "messages": [AIMessage(content=response)],
+                        }
+                    entities["expense_name"] = normalize_expense_name(correction)
+                    updated_fields.append("expense name")
+
+            entities[followup_state_key] = "awaiting_change_decision"
+            changed_label = ", ".join(updated_fields)
+            response = (
+                f"I've updated the {changed_label}. "
+                "Would you like to make another change? Reply Yes or No."
+            )
+            return {
+                "intent": "add_expense",
+                "entities": entities,
+                "needs_clarification": True,
+                "response": response,
+                "messages": [AIMessage(content=response)],
+            }
+
         if followup_state == "awaiting_change_decision":
             if decision == "approved":
                 entities[followup_state_key] = "awaiting_change_details"
