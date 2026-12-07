@@ -117,3 +117,57 @@ def test_invalid_explicit_date_is_not_silently_defaulted_to_current_month():
     except ValueError:
         return
     raise AssertionError("An invalid explicit date must not fall back to this month.")
+
+
+
+def test_highest_spending_month_question_routes_to_yearly_summary(monkeypatch):
+    monkeypatch.setattr(aa, "get_categories", lambda: [])
+    found = aa.detect_advanced_analytics_requests(
+        "Which month had the highest expenses?", today=TODAY
+    )
+    assert len(found) == 1
+    assert found[0]["analytics_type"] == "yearly_summary"
+    assert found[0]["start_date"] == "01-01-2026"
+
+
+def test_monthly_percentage_change_routes_to_month_over_month(monkeypatch):
+    monkeypatch.setattr(aa, "get_categories", lambda: [])
+    found = aa.detect_advanced_analytics_requests(
+        "Show the percentage increase or decrease in my monthly spending.",
+        today=TODAY,
+    )
+    assert len(found) == 1
+    assert found[0]["analytics_type"] == "month_over_month"
+
+
+def test_current_week_spending_increase_routes_to_weekly_comparison(monkeypatch):
+    monkeypatch.setattr(aa, "get_categories", lambda: [])
+    found = aa.detect_advanced_analytics_requests(
+        "Did my spending increase this week?", today=TODAY
+    )
+    assert len(found) == 1
+    assert found[0]["analytics_type"] == "week_over_week"
+
+
+def test_spending_insights_are_grouped_into_overview_and_highlights(monkeypatch):
+    monkeypatch.setattr(
+        aa, "_load_all_expenses",
+        lambda: [{
+            "date": date(2026, 12, 1),
+            "amount": 100.0,
+            "category": "Food",
+            "payment_method": "UPI",
+            "name": "Lunch",
+        }],
+    )
+    response = aa.advanced_analytics_response(
+        {
+            "analytics_type": "spending_insights",
+            "start_date": "01-12-2026",
+            "end_date": "03-12-2026",
+            "period_label": "December 2026",
+        },
+        today=TODAY,
+    )
+    assert "**Overview**" in response
+    assert "**Highlights**" in response
