@@ -5468,6 +5468,16 @@ def supervisor_node(state: FinSightState):
             "response": ""
         }
 
+    if re.search(
+        r"\\b(?:which|what)\\s+categor(?:y|ies)\\b.*\\b(?:most|highest|largest)\\b.*\\bremaining\\s+budget\\b|\\bmost\\s+remaining\\s+budget\\b",
+        latest_message, re.IGNORECASE
+    ):
+        return {
+            "intent": "budget_query",
+            "entities": {"query_type": "most_remaining_category", "budget_month": _det_today.strftime("%m-%Y")},
+            "needs_clarification": False, "response": ""
+        }
+
     # Factual daily allowance is a budget calculation, not personalised
     # financial advice. Requests asking what is "safe" are stopped by the
     # existing financial-advice safety guard before reaching this code.
@@ -8514,6 +8524,29 @@ def budget_query_node(state: FinSightState):
                 "messages": [AIMessage(content=response)],
                 "needs_clarification": False
             }
+
+        # Find the category with the greatest remaining allocation.
+        if query_type == "most_remaining_category":
+            allocated = [
+                item for item in category_allocations
+                if float(item.get("budget_amount") or 0) > 0
+            ]
+            if not allocated:
+                response = f"No category budgets have been set for {budget_label}."
+            else:
+                selected = max(
+                    allocated,
+                    key=lambda item: float(item.get("budget_amount") or 0)
+                    - float(item.get("total_spending") or 0),
+                )
+                remaining = float(selected.get("budget_amount") or 0) - float(selected.get("total_spending") or 0)
+                response = (
+                    f"**{selected['category_name']}** has the most remaining budget in {budget_label}.\\n\\n"
+                    f"- Budget: ₹{float(selected.get('budget_amount') or 0):,.2f}\\n"
+                    f"- Spent: ₹{float(selected.get('total_spending') or 0):,.2f}\\n"
+                    f"- Remaining: ₹{remaining:,.2f}"
+                )
+            return {"response": response, "messages": [AIMessage(content=response)], "needs_clarification": False}
 
         # Find the category nearest its limit, excluding categories already
         # over budget unless every configured category has reached its limit.
