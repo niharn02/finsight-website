@@ -54,6 +54,32 @@ def test_edit_followup_clears_rejection_marker_before_parsing_amount():
     assert "edit_followup_state" not in result["entities"]
 
 
+def test_direct_category_budget_increase_is_deterministic(monkeypatch):
+    monkeypatch.setattr(
+        graph,
+        "get_chat_model",
+        lambda: (_ for _ in ()).throw(AssertionError("LLM should not be called")),
+    )
+    monkeypatch.setattr(
+        graph,
+        "get_categories",
+        lambda: [
+            {"category_id": 1, "category_name": "Food"},
+            {"category_id": 2, "category_name": "Shopping"},
+        ],
+    )
+    result = graph.supervisor_node({
+        "messages": [
+            HumanMessage(content="Increase my shopping budget to ₹6,000.")
+        ],
+    })
+    assert result["intent"] == "edit_budget"
+    assert result["entities"]["category_name"] == "Shopping"
+    assert result["entities"]["budget_amount"] == 6000.0
+    assert result["entities"]["budget_month"].count("-") == 1
+    assert result["needs_clarification"] is False
+
+
 def test_existing_budget_edit_does_not_reuse_original_create_amount(monkeypatch):
     monkeypatch.setattr(
         graph,

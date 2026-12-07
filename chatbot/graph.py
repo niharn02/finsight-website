@@ -7718,6 +7718,66 @@ def supervisor_node(state: FinSightState):
                 "needs_clarification": False, "response": "",
             }
 
+    # Deterministically route explicit category-budget updates before Groq.
+    # A direct command such as "Increase my Shopping budget to ₹6,000"
+    # must not depend on the model returning a perfectly formed JSON object.
+    budget_update_match = re.search(
+        r"\b(?:increase|raise|update|change|set)\s+"
+        r"(?:my\s+)?(?P<category>.+?)\s+budget\s+to\s+"
+        r"(?:₹\s*|rs\.?\s*)?(?P<amount>\d[\d,]*(?:\.\d{1,2})?)\b",
+        latest_message,
+        re.IGNORECASE,
+    )
+    if budget_update_match:
+        requested_category = budget_update_match.group("category").strip()
+        requested_amount = float(
+            budget_update_match.group("amount").replace(",", "")
+        )
+        if math.isfinite(requested_amount) and requested_amount > 0:
+            try:
+                configured_categories = get_categories()
+            except Exception as error:
+                print(
+                    "[BUDGET INTENT] Category lookup failed:",
+                    type(error).__name__,
+                    flush=True,
+                )
+                configured_categories = []
+
+            matched_category = next(
+                (
+                    item.get("category_name")
+                    for item in configured_categories
+                    if str(item.get("category_name", "")).casefold()
+                    == requested_category.casefold()
+                ),
+                None,
+            )
+            if matched_category:
+                from datetime import datetime
+                from zoneinfo import ZoneInfo
+
+                requested_month = datetime.now(
+                    ZoneInfo("Asia/Kolkata")
+                ).strftime("%m-%Y")
+                print(
+                    "[DEBUG] Deterministic category budget update detected:",
+                    matched_category,
+                    requested_amount,
+                    requested_month,
+                    flush=True,
+                )
+                return {
+                    "intent": "edit_budget",
+                    "entities": {
+                        "category_name": matched_category,
+                        "budget_amount": requested_amount,
+                        "budget_month": requested_month,
+                    },
+                    "needs_clarification": False,
+                    "response": "",
+                }
+
     # Initialise the configured chat model. Avoid LangChain's synthetic
     # function-calling wrapper: Groq GPT-OSS may emit an unregistered "json" tool.
     model = get_chat_model()
