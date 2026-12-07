@@ -431,6 +431,7 @@ _WOW_RE = re.compile(
     r"\bweek[\s-]*(?:over|on|to)[\s-]*week\b|\bwow\b"
     r"|\bweekly\s+(?:change|growth|trend|trends|comparison|variation)\b"
     r"|\bweek\s+by\s+week\s+(?:change|comparison|trend)\b"
+    r"|\b(?:did|has)\s+my\s+spending\s+(?:increase|decrease|go\s+up|go\s+down)\s+this\s+week\b"
     r"|\b(?:compare|comparison\s+of)\s+(?:my\s+)?(?:last|past)\s+\w+\s+weeks\b"
     r"|\b(?:last|previous)\s+week\s+(?:vs\.?|versus|compared\s+(?:to|with))\s+"
     r"(?:the\s+)?(?:week\s+before|two\s+weeks\s+ago|previous\s+week)\b"
@@ -438,6 +439,8 @@ _WOW_RE = re.compile(
 _MOM_RE = re.compile(
     r"\bmonth[\s-]*(?:over|on|to)[\s-]*month\b|\bmom\b"
     r"|\bmonthly\s+(?:change|growth|variation)\b"
+    r"|\b(?:percentage|percent)\s+(?:increase|decrease|change)\b.*\bmonthly\s+spending\b"
+    r"|\bmonthly\s+spending\b.*\bpercentage\s+(?:increase|decrease|change)\b"
 )
 _WEEKDAY_RE = re.compile(
     r"\bday[\s-]*of[\s-]*(?:the[\s-]*)?week\b"
@@ -654,6 +657,11 @@ def _detect_yearly_summary(low, text, today, resolve_period):
     )
 
     triggered = False
+    triggered = bool(re.search(
+        r"\bwhich\s+month\b.*\b(?:highest|most)\b.*\b(?:expenses?|spending)\b"
+        r"|\bmonth\b.*\b(?:highest|most)\s+(?:expenses?|spending)\b",
+        low,
+    ))
     if keyword and (_SPEND_WORD_RE.search(low) or _SUMMARY_WORD_RE.search(low)):
         triggered = True
     elif month_by_month and year_reference:
@@ -1390,7 +1398,14 @@ def _spending_insights(entities, today, rows):
             text += f"; {len(over)} categor{'y is' if len(over) == 1 else 'ies are'} over budget." if over else "; no category is over budget."
             insights.append(text)
 
-    lines = [title, ""] + [f"- {item}" for item in insights]
+    # Group the same calculated insights into a compact, scannable report.
+    overview_lines = insights[:2]
+    detail_lines = insights[2:]
+    lines = [title, "", "**Overview**"]
+    lines.extend(f"- {item}" for item in overview_lines)
+    if detail_lines:
+        lines.extend(["", "**Highlights**"])
+        lines.extend(f"- {item}" for item in detail_lines)
     return "\n".join(lines)
 
 
