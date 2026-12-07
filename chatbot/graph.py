@@ -4859,6 +4859,7 @@ def detect_category_rank_request(message):
         r"contributed\s+the\s+most|had\s+the\s+most\s+spending|"
         r"accounts?\s+for\s+the\s+most|"
         r"contributes?\s+(?:the\s+)?most|"
+        r"has\s+the\s+highest\s+spending|"
         r"has?\s+the\s+largest\s+share|"
         r"costs?\s+me\s+the\s+most|"
         r"is\s+the\s+most\s+expensive|"
@@ -5708,7 +5709,7 @@ _WRITE_INTENTS = {
 _COMPOUND_SPLIT_PATTERN = re.compile(
     r"\?+\s+(?=\S)"
     r"|\s*;\s*"
-    r"|\s+(?:and\s+also|as\s+well\s+as|and\s+then|plus)\s+"
+    r"|\s+(?:and\s+also|as\s+well\s+as|and\s+then|followed\s+by|plus)\s+"
     r"|\s+(?:and|also)\s+(?=(?:show|list|find|display|search|what|which|how|"
     r"when|compare|tell|give|count|add|record|log|delete|remove|set|create|edit|update|change)\b)"
     r"|\s+and\s+(?=(?:my\s+)?(?:average|top\s+\d+|category|payment\s+method|"
@@ -5737,7 +5738,31 @@ def _classify_compound_message(message):
 
     collected = []
     for part in raw_parts:
-        sub = _deterministic_read_only_request(part)
+        sub = None
+
+        # Resolve a short period-only second clause against the preceding
+        # analytics request, preserving its type and category filters.
+        if collected and collected[-1][1].get("intent") == "analytics":
+            previous_entities = collected[-1][1].get("entities") or {}
+            period_entities = resolve_analytics_period_followup(
+                part,
+                "analytics",
+                previous_entities,
+                today=_dt.datetime.now(
+                    _dt.timezone(_dt.timedelta(hours=5, minutes=30))
+                ).date(),
+            )
+            if period_entities:
+                sub = {
+                    "intent": "analytics",
+                    "entities": period_entities,
+                    "needs_clarification": False,
+                    "multi_requests": [],
+                    "response": "",
+                }
+
+        if sub is None:
+            sub = _deterministic_read_only_request(part)
         if sub is None:
             try:
                 sub = supervisor_node({
