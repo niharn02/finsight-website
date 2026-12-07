@@ -5381,6 +5381,31 @@ def supervisor_node(state: FinSightState):
             "needs_clarification": False, "response": ""
         }
 
+    # Payment-method totals and shares are deterministic database analytics.
+    _payment_match = re.search(
+        r"\\b(?:through|using|via|paid\\s+with)\\s+(UPI|Cash|Credit\\s+Card|Debit\\s+Card|Net\\s+Banking|Internet\\s+Banking)\\b",
+        latest_message, re.IGNORECASE
+    )
+    if _payment_match and re.search(r"\\b(?:spend|spent|spending|expenses?|percentage|percent|analysis|breakdown)\\b", latest_message, re.IGNORECASE):
+        _payment_start, _payment_end = _resolve_analytics_period(latest_message)
+        _payment_label = (
+            _payment_start.strftime("%B %Y")
+            if (_payment_start.year, _payment_start.month) == (_payment_end.year, _payment_end.month)
+            else f"{_payment_start.strftime('%d %b %Y')} – {_payment_end.strftime('%d %b %Y')}"
+        )
+        _payment_method = normalize_payment_method(_payment_match.group(1))
+        return {
+            "intent": "analytics",
+            "entities": {
+                "analytics_type": "payment_method_analysis",
+                "payment_method": _payment_method,
+                "start_date": _payment_start.strftime("%d-%m-%Y"),
+                "end_date": _payment_end.strftime("%d-%m-%Y"),
+                "period_label": _payment_label,
+            },
+            "needs_clarification": False, "response": ""
+        }
+
     # "Highest-value Food expenses" means individual transactions, not a
     # category aggregate. Rank matching transactions in the transaction node.
     _highest_category = detect_analytics_category(latest_message)
