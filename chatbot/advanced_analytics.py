@@ -537,7 +537,7 @@ def _detect_week_over_week(low, text, today, resolve_period):
     if not _WOW_RE.search(low):
         return None
     if re.search(
-        r"\b(?:20\d{2}|this year|current year|last year|previous year|"
+        r"\b(?:this year|current year|last year|previous year|"
         r"this quarter|last quarter|financial year|fiscal year|fy)\b",
         low,
     ):
