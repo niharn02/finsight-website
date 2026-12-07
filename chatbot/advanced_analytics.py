@@ -435,6 +435,8 @@ _WOW_RE = re.compile(
     r"|\b(?:compare|comparison\s+of)\s+(?:my\s+)?(?:last|past)\s+\w+\s+weeks\b"
     r"|\b(?:last|previous)\s+week\s+(?:vs\.?|versus|compared\s+(?:to|with))\s+"
     r"(?:the\s+)?(?:week\s+before|two\s+weeks\s+ago|previous\s+week)\b"
+    r"|\bweekly\s+spending\s+patterns?\b"
+    r"|\bweekly\s+patterns?\s+of\s+(?:my\s+)?spending\b"
 )
 _MOM_RE = re.compile(
     r"\bmonth[\s-]*(?:over|on|to)[\s-]*month\b|\bmom\b"
