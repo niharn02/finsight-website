@@ -4888,8 +4888,10 @@ def detect_amount_only(message):
     such as '5000', '₹5,000' or '5k'.
     """
 
-    # Normalise the user's reply.
+    # Normalise the user's reply. Budget and edit prompts commonly label
+    # the requested field, so accept "amount = 5500" as well as "5500".
     message = str(message).strip().lower()
+    message = re.sub(r"^amount\s*[:=]\s*", "", message, flags=re.IGNORECASE)
 
     # Accept only a standalone amount, not a sentence.
     amount_pattern = re.compile(
@@ -5145,6 +5147,10 @@ def supervisor_node(state: FinSightState):
         # handlers parse the new field while retaining the other details.
         if followup_state == "awaiting_change_details":
             entities.pop(followup_state_key, None)
+            # Make the cleared marker visible to every deterministic parser
+            # below. Otherwise later branches read the stale checkpoint value
+            # and route_after_supervisor ends the turn before preparing edits.
+            state = {**state, "entities": entities}
 
     # Check whether a financial operation is awaiting approval.
     if (
@@ -5408,7 +5414,17 @@ def supervisor_node(state: FinSightState):
         r"\b(?:through|using|via|paid\s+with)\s+(UPI|Cash|Credit\s+Card|Debit\s+Card|Net\s+Banking|Internet\s+Banking)\b",
         latest_message, re.IGNORECASE
     )
-    if _payment_match and re.search(r"\b(?:spend|spent|spending|expenses?|percentage|percent|analysis|breakdown)\b", latest_message, re.IGNORECASE):
+    if (
+        _payment_match
+        and re.search(r"\b(?:spend|spent|spending|expenses?|percentage|percent|analysis|breakdown)\b", latest_message, re.IGNORECASE)
+        # "Add an expense ... payment method UPI" contains both "expense"
+        # and a payment method, but is a write request, not analytics.
+        and not re.search(
+            r"\b(?:add|record|log|save|create|edit|update|change|delete|remove)\b",
+            latest_message,
+            re.IGNORECASE,
+        )
+    ): 
         _payment_start, _payment_end = _resolve_analytics_period(latest_message)
         _payment_label = (
             _payment_start.strftime("%B %Y")
@@ -7779,8 +7795,8 @@ def supervisor_node(state: FinSightState):
     if (
         state.get("needs_clarification")
         and previous_intent == "create_budget"
-        and "Would you like to change the existing budget instead?"
-        in previous_assistant_message
+        and re.search(r"\b(?:already exists|existing)\b", previous_assistant_message, re.IGNORECASE)
+        and re.search(r"\b(?:edit|change|update)\b", previous_assistant_message, re.IGNORECASE)
         and classify_approval_response(latest_message) == "approved"
     ):
         print(
@@ -7788,7 +7804,10 @@ def supervisor_node(state: FinSightState):
             flush=True
         )
 
-        # Reuse the amount and month from the original creation request.
+        # The original amount belongs to the rejected create request, not
+        # the new edit. Ask for and capture the replacement amount explicitly.
+        previous_entities.pop("budget_amount", None)
+        previous_entities.pop("new_budget_amount", None)
         return {
             "intent": "edit_budget",
             "entities": previous_entities,
