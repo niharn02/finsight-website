@@ -5341,6 +5341,55 @@ def supervisor_node(state: FinSightState):
     # Retrieve the latest user message before invoking the LLM.
     latest_message = get_latest_user_message(messages)
 
+    # Resolve budget-edit clarification replies before the LLM classifier.
+    # These are deterministic stateful replies, not new free-form intents.
+    previous_intent = state.get("intent")
+    previous_entities = (state.get("entities") or {}).copy()
+    previous_assistant_message = next(
+        (
+            str(message.content)
+            for message in reversed(messages[:-1])
+            if isinstance(message, AIMessage)
+        ),
+        "",
+    )
+
+    if state.get("needs_clarification") and previous_intent == "edit_budget":
+        clarified_amount = detect_amount_only(latest_message)
+        if clarified_amount is not None:
+            previous_entities["budget_amount"] = clarified_amount
+            previous_entities.pop("new_budget_amount", None)
+            return {
+                "intent": "edit_budget",
+                "entities": previous_entities,
+                "needs_clarification": False,
+                "response": "",
+            }
+
+    if (
+        state.get("needs_clarification")
+        and previous_intent == "create_budget"
+        and re.search(
+            r"\b(?:already exists|existing)\b",
+            previous_assistant_message,
+            re.IGNORECASE,
+        )
+        and re.search(
+            r"\b(?:edit|change|update)\b",
+            previous_assistant_message,
+            re.IGNORECASE,
+        )
+        and classify_approval_response(latest_message) == "approved"
+    ):
+        previous_entities.pop("budget_amount", None)
+        previous_entities.pop("new_budget_amount", None)
+        return {
+            "intent": "edit_budget",
+            "entities": previous_entities,
+            "needs_clarification": False,
+            "response": "",
+        }
+
     # Follow-ups to a transaction list ("Only last month", "What about
     # November?", "Only show the highest five") keep the earlier filters.
     transaction_followup = resolve_transaction_followup(
