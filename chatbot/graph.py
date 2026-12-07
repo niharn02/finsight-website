@@ -3475,6 +3475,24 @@ def _build_transaction_filters(message, today=None):
         ):
             entities["expense_name"] = candidate_name
 
+    # Support the natural reverse order: "show my expenses for medicines".
+    # Keep this separate from category extraction and exclude relative periods.
+    if not explicit_phrase and not entities.get("expense_name") and not entities.get("category_name"):
+        for_clause = re.search(
+            r"\\b(?:transactions?|expenses?|purchases?|payments?)\\s+for\\s+"
+            r"(?P<value>[^,;?!]+?)(?=\\s+(?:in|during|this|last|previous|current|between|"
+            r"from|on|using|via|through)\\b|[?.!,]*$)",
+            text, re.IGNORECASE,
+        )
+        if for_clause:
+            candidate = for_clause.group("value").strip(" \\"'“”")
+            if candidate.casefold() not in {
+                "this month", "last month", "previous month", "current month",
+                "this week", "last week", "previous week", "this year", "last year",
+                "all", "everything",
+            }:
+                entities["expense_name"] = candidate
+
     if detected_payment_method:
         entities["payment_method"] = detected_payment_method
 
@@ -5506,6 +5524,36 @@ def _latest_expense_id():
 
 
 
+def resolve_analytics_period_followup(message, previous_intent, previous_entities):
+    """Keep the previous analytics question and change only its month."""
+    if previous_intent != "analytics":
+        return None
+    previous_entities = dict(previous_entities or {})
+    if previous_entities.get("analytics_type") not in {
+        "total_spending", "spending_summary", "category_percentages",
+        "category_rank", "category_highest_percentage", "average_daily_spending",
+        "top_expenses", "payment_method_analysis", "payment_method_comparison",
+        "category_spending",
+    }:
+        return None
+
+    text = str(message or "").strip()
+    if not re.fullmatch(
+        r"(?:and\\s+|what\\s+about\\s+|how\\s+about\\s+)?"
+        r"(?:this|current|last|previous)\\s+month[?.!\\s]*",
+        text,
+        re.IGNORECASE,
+    ):
+        return None
+
+    start, end = _resolve_analytics_period(text)
+    result = dict(previous_entities)
+    result["start_date"] = start.strftime("%d-%m-%Y")
+    result["end_date"] = end.strftime("%d-%m-%Y")
+    result["period_label"] = start.strftime("%B %Y")
+    return result
+
+
 def resolve_analytics_week_followup(message, previous_intent, previous_entities):
     """Resolve 'and second week?' using the preceding first-week analytics period."""
     if previous_intent != "analytics":
@@ -6188,6 +6236,19 @@ def supervisor_node(state: FinSightState):
         return {
             "intent": "edit_budget",
             "entities": previous_entities,
+            "needs_clarification": False,
+            "response": "",
+        }
+
+    analytics_period_followup = resolve_analytics_period_followup(
+        latest_message,
+        state.get("intent"),
+        state.get("entities") or {},
+    )
+    if analytics_period_followup:
+        return {
+            "intent": "analytics",
+            "entities": analytics_period_followup,
             "needs_clarification": False,
             "response": "",
         }
