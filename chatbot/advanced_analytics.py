@@ -561,19 +561,30 @@ def _detect_week_over_week(low, text, today, resolve_period):
             "period_label": label,
         }
 
-    count = 4
     match = re.search(rf"\b(?:last|past)\s+({_NUMBER_TOKEN})\s+weeks\b", low)
     if match:
-        count = _to_int(match.group(1), 4)
-    count = max(2, min(count, 26))
-    week_start = today - timedelta(days=today.weekday())
-    first = week_start - timedelta(days=7 * (count - 1))
+        count = max(2, min(_to_int(match.group(1), 4), 26))
+        week_start = today - timedelta(days=today.weekday())
+        first = week_start - timedelta(days=7 * (count - 1))
+        return {
+            "analytics_type": "week_over_week",
+            "weeks": count,
+            "start_date": _fmt(first),
+            "end_date": _fmt(today),
+            "period_label": f"Last {count} weeks",
+            "period_mode": "rolling_weeks",
+        }
+
+    # Otherwise resolve the requested month, relative period or exact date range.
+    # An omitted period defaults to the current calendar month.
+    start, end, label = _single_period(text, today, resolve_period)
     return {
         "analytics_type": "week_over_week",
-        "weeks": count,
-        "start_date": _fmt(first),
-        "end_date": _fmt(today),
-        "period_label": f"Last {count} weeks",
+        "weeks": max(1, ((end - start).days // 7) + 1),
+        "start_date": _fmt(start),
+        "end_date": _fmt(end),
+        "period_label": label,
+        "period_mode": "calendar_period",
     }
 
 
@@ -1592,7 +1603,7 @@ _HANDLERS = {
 _REQUIRED_KEYS = {
     "yearly_summary": ("start_date", "end_date"),
     "year_comparison": ("current_year", "previous_year"),
-    "week_over_week": ("weeks",),
+    "week_over_week": ("start_date", "end_date"),
     "month_over_month": ("months",),
     "weekday_analysis": ("start_date", "end_date"),
     "spending_insights": ("start_date", "end_date"),
@@ -1621,7 +1632,12 @@ def _complete_entities(entities, message, resolve_period, today):
                 "period_label": f"{today.year} (year to date)",
             },
             "year_comparison": {"current_year": today.year, "previous_year": today.year - 1},
-            "week_over_week": {"weeks": 4},
+            "week_over_week": {
+                "start_date": _fmt(date(today.year, today.month, 1)),
+                "end_date": _fmt(today),
+                "period_label": today.strftime("%B %Y"),
+                "period_mode": "calendar_period",
+            },
             "month_over_month": {"months": 6},
             "weekday_analysis": {}, "spending_insights": {}, "budget_analysis": {},
         }[atype]
@@ -1676,8 +1692,10 @@ values below. Never calculate figures yourself.
   Entities: start_date, end_date (DD-MM-YYYY), period_label, optional category_name.
 - year_comparison: year over year, "this year vs last year", "2025 vs 2026".
   Entities: current_year, previous_year (integers), optional category_name.
-- week_over_week: last N weeks with week-over-week change.
-  Entities: weeks (integer, default 4), optional category_name.
+- week_over_week: weekly spending pattern for a requested calendar month or date range.
+  Entities: start_date, end_date (DD-MM-YYYY), period_label, optional category_name.
+  With no stated period, default to the current calendar month. Explicit "last N weeks"
+  requests may use weeks (integer) for a rolling weekly trend.
 - month_over_month: last N months with month-over-month change.
   Entities: months (integer, default 6), optional category_name.
 - weekday_analysis: spending by day of the week, weekday vs weekend.
