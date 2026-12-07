@@ -5592,6 +5592,36 @@ def detect_payment_method_comparison_request(message, today=None):
     }
 
 
+
+
+def detect_monthly_total_comparison_request(message, today=None):
+    """Detect an overall spending comparison against the previous month."""
+    text = str(message or "").strip()
+    if re.search(r"\bcategor(?:y|ies)\b", text, re.IGNORECASE):
+        return None
+    if not re.search(r"\b(?:last|previous)\s+month\b", text, re.IGNORECASE):
+        return None
+    if not re.search(
+        r"\b(?:compare|compared|versus|vs\.?|increased?|decreased?|higher|lower|more|less)\b",
+        text,
+        re.IGNORECASE,
+    ):
+        return None
+    if not re.search(r"\bspending\b", text, re.IGNORECASE):
+        return None
+
+    today = today or _dt.datetime.now(
+        _dt.timezone(_dt.timedelta(hours=5, minutes=30))
+    ).date()
+    current = today.replace(day=1)
+    previous = current - _dt.timedelta(days=1)
+    return {
+        "analytics_type": "monthly_total_comparison",
+        "current_month": current.strftime("%m-%Y"),
+        "previous_month": previous.strftime("%m-%Y"),
+    }
+
+
 def _deterministic_read_only_request(message):
     """Classify supported read-only analytics without relying on Groq JSON."""
     monthly_comparison = detect_monthly_total_comparison_request(message)
