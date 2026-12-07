@@ -125,7 +125,7 @@ def test_entity_normalisers_standardise_dates_and_months():
 def test_analytics_normaliser_defaults_single_period_to_current_month():
     result = graph._normalize_analytics_entities({}, "How much did I spend?")
     assert result is not None
-    assert result["analytics_type"] == "spending_summary"
+    assert result["analytics_type"] == "total_spending"
     assert result["start_date"]
     assert result["end_date"]
 
