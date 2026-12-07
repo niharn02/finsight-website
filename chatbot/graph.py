@@ -5524,36 +5524,6 @@ def _latest_expense_id():
 
 
 
-def resolve_analytics_period_followup(message, previous_intent, previous_entities):
-    """Keep the previous analytics question and change only its month."""
-    if previous_intent != "analytics":
-        return None
-    previous_entities = dict(previous_entities or {})
-    if previous_entities.get("analytics_type") not in {
-        "total_spending", "spending_summary", "category_percentages",
-        "category_rank", "category_highest_percentage", "average_daily_spending",
-        "top_expenses", "payment_method_analysis", "payment_method_comparison",
-        "category_spending",
-    }:
-        return None
-
-    text = str(message or "").strip()
-    if not re.fullmatch(
-        r"(?:and\s+|what\s+about\s+|how\s+about\s+)?"
-        r"(?:this|current|last|previous)\s+month[?.!\s]*",
-        text,
-        re.IGNORECASE,
-    ):
-        return None
-
-    start, end = _resolve_analytics_period(text)
-    result = dict(previous_entities)
-    result["start_date"] = start.strftime("%d-%m-%Y")
-    result["end_date"] = end.strftime("%d-%m-%Y")
-    result["period_label"] = start.strftime("%B %Y")
-    return result
-
-
 def resolve_analytics_week_followup(message, previous_intent, previous_entities):
     """Resolve 'and second week?' using the preceding first-week analytics period."""
     if previous_intent != "analytics":
@@ -6236,19 +6206,6 @@ def supervisor_node(state: FinSightState):
         return {
             "intent": "edit_budget",
             "entities": previous_entities,
-            "needs_clarification": False,
-            "response": "",
-        }
-
-    analytics_period_followup = resolve_analytics_period_followup(
-        latest_message,
-        state.get("intent"),
-        state.get("entities") or {},
-    )
-    if analytics_period_followup:
-        return {
-            "intent": "analytics",
-            "entities": analytics_period_followup,
             "needs_clarification": False,
             "response": "",
         }
