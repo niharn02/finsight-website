@@ -80,6 +80,8 @@ from analytics import (
     get_monthly_spending_trend,
 )
 
+import calendar
+import datetime as _dt
 import json
 import math
 import re
@@ -2567,9 +2569,9 @@ def detect_simple_budget_query(message):
     # Include category status and spend-versus-budget wording, not only
     # questions that explicitly use the word "remaining".
     category_status_pattern = re.search(
-        r"\\b(?:how\\s+much\\s+have\\s+i\\s+spent\\s+on|"
-        r"show\\s+my\\s+.+?\\s+budget\\s+status|"
-        r"am\\s+i\\s+(?:exceeding|over)\\s+my)\\b",
+        r"\b(?:how\s+much\s+have\s+i\s+spent\s+on|"
+        r"show\s+my\s+.+?\s+budget\s+status|"
+        r"am\s+i\s+(?:exceeding|over)\s+my)\b",
         message,
         re.IGNORECASE,
     )
@@ -2577,8 +2579,8 @@ def detect_simple_budget_query(message):
         return "category_status"
 
     if re.search(
-        r"\\bcategory[- ]wise\\s+budget\\s+status\\b|"
-        r"\\bbudget\\s+status\\s+by\\s+categor",
+        r"\bcategory[- ]wise\s+budget\s+status\b|"
+        r"\bbudget\s+status\s+by\s+categor",
         message,
         re.IGNORECASE,
     ):
@@ -2679,6 +2681,19 @@ def detect_simple_budget_query(message):
 
     if summary_pattern.search(message):
         return "summary"
+
+    # Catch-all for natural phrasing such as "how am I doing on my budget?"
+    # or "what's left in my Food budget?" (read-only, no mutation verbs).
+    if (
+        re.search(r"\bbudget\b", message)
+        and not re.search(
+            r"\b(?:set|create|update|change|edit|delete|remove|increase|raise|"
+            r"decrease|reduce|lower|cut|add)\b", message)
+        and re.search(
+            r"\b(?:my|monthly|total|overall|left|remaining|status|used|doing|"
+            r"how|what|show|check|am\s+i|are\s+we)\b", message)
+    ):
+        return "category_status" if detect_analytics_category(message) else "summary"
 
     return None
 
@@ -2968,6 +2983,21 @@ def _extract_payment_method_filter(message):
         # Remove conversational filler and normalise spacing before comparing.
         method = re.sub(r"\s+", " ", match.group(1)).strip(" \t\r\n.,!?;:")
         method = re.sub(r"^(?:the|a|an)\s+", "", method, flags=re.IGNORECASE).strip()
+
+        # "with amount 300", "with the word shopping", "with notes ..." are
+        # other filters, never a payment method.
+        if (
+            re.search(r"\d", method)
+            or len(method.split()) > 3
+            or re.search(
+                r"\b(?:amount|worth|rupees?|names?|named|categor\w*|words?|"
+                r"keywords?|notes?|dates?|above|below|over|under|more|less|"
+                r"than|exactly)\b",
+                method, re.IGNORECASE,
+            )
+        ):
+            match = None
+            method = ""
 
         # Correct a missing separator before "for" in a temporal phrase.
         for known_method, canonical_name in sorted(
@@ -3571,6 +3601,24 @@ def _missing_expense_fields(entities):
 
 
 def _parse_supervisor_result(model, conversation):
+    """Parse the supervisor JSON, retrying once with a stricter reminder."""
+    last_error = None
+    for attempt in range(2):
+        try:
+            convo = conversation if attempt == 0 else [
+                *conversation,
+                HumanMessage(content=(
+                    "Return ONLY the JSON object described in OUTPUT FORMAT, "
+                    "with no prose and no markdown."
+                )),
+            ]
+            return _parse_supervisor_result_once(model, convo)
+        except Exception as error:
+            last_error = error
+    raise last_error
+
+
+def _parse_supervisor_result_once(model, conversation):
     """Parse a JSON response locally instead of invoking Groq's synthetic json tool."""
     raw_response = model.invoke(conversation)
     content = raw_response.content
@@ -5074,8 +5122,325 @@ def normalize_expense_name(value: str) -> str:
         return cleaned_value
     return cleaned_value[0].upper() + cleaned_value[1:]
 
-def supervisor_node(state: FinSightState):
+# --------------------------------------------------
+# Natural-language robustness helpers
+# --------------------------------------------------
+
+_MONTH_LOOKUP = {
+    name.casefold(): number
+    for number in range(1, 13)
+    for name in (calendar.month_name[number], calendar.month_abbr[number])
+}
+_MONTH_LOOKUP["sept"] = 9
+
+_KNOWN_ANALYTICS_TYPES = {
+    "multi_month_summary", "monthly_weekly_summary", "weekly_comparison",
+    "spending_summary", "category_share", "highest_spending_month",
+    "payment_method_analysis", "unusual_expenses", "top_expenses",
+    "monthly_trend", "category_budget_status", "average_daily_spending",
+    "spending_days", "weekly_period_comparison", "total_spending",
+    "top_categories", "category_rank", "category_change_analysis",
+    "category_percentage_comparison", "category_highest_percentage",
+    "category_percentages", "weekly_highest", "weekly_summary",
+    "multi_category_spending", "category_spending",
+}
+
+
+def _to_ddmmyyyy(value):
+    """Convert any common date format to DD-MM-YYYY; return the input if unparseable."""
+    if isinstance(value, _dt.datetime):
+        return value.strftime("%d-%m-%Y")
+    if isinstance(value, _dt.date):
+        return value.strftime("%d-%m-%Y")
+    text = str(value or "").strip()
+    if not text:
+        return value
+    for fmt in (
+        "%d-%m-%Y", "%Y-%m-%d", "%d/%m/%Y", "%d %B %Y", "%d %b %Y",
+        "%B %d, %Y", "%b %d, %Y", "%B %d %Y", "%Y-%m-%dT%H:%M:%S",
+    ):
+        try:
+            return _dt.datetime.strptime(text, fmt).strftime("%d-%m-%Y")
+        except ValueError:
+            continue
+    return value
+
+
+def _to_mmyyyy(value):
+    """Convert 'November 2026', '2026-11', '11/2026' to MM-YYYY."""
+    text = str(value or "").strip()
+    if not text:
+        return value
+    for fmt in ("%m-%Y", "%m/%Y", "%Y-%m", "%B %Y", "%b %Y", "%B-%Y"):
+        try:
+            return _dt.datetime.strptime(text, fmt).strftime("%m-%Y")
+        except ValueError:
+            continue
+    return value
+
+
+def _extract_month_year(text):
+    """Find '11-2026', '11/2026' or 'November 2026' in free text -> 'MM-YYYY'."""
+    text = str(text or "")
+    match = re.search(r"\b(0?[1-9]|1[0-2])[-/](20\d{2})\b", text)
+    if match:
+        return f"{int(match.group(1)):02d}-{match.group(2)}"
+    match = re.search(
+        r"\b(" + "|".join(sorted(_MONTH_LOOKUP, key=len, reverse=True)) + r")\s+(20\d{2})\b",
+        text, re.IGNORECASE,
+    )
+    if match:
+        return f"{_MONTH_LOOKUP[match.group(1).casefold()]:02d}-{match.group(2)}"
+    return None
+
+
+def _period_label_for(start, end):
+    if start == end:
+        return start.strftime("%d %B %Y")
+    if (start.year, start.month) == (end.year, end.month):
+        return start.strftime("%B %Y")
+    return f"{start.strftime('%d %b %Y')} – {end.strftime('%d %b %Y')}"
+
+
+def _normalize_llm_entities(intent, entities):
     """
+    Make LLM-extracted entities match what the graph nodes expect.
+
+    Removes null/placeholder values (a None value used to crash edit
+    preparation), converts dates/months to the formats the database layer
+    uses, and maps alternative key names to the canonical ones.
+    """
+    ent = {}
+    for key, value in dict(entities or {}).items():
+        if value is None:
+            continue
+        if (
+            isinstance(value, str)
+            and value.strip().lower() in ("", "null", "none", "n/a")
+            and key != "notes"
+        ):
+            continue
+        ent[key] = value
+
+    for key in ("start_date", "end_date", "expense_date"):
+        if ent.get(key):
+            ent[key] = _to_ddmmyyyy(ent[key])
+    for key in ("budget_month", "current_month", "previous_month"):
+        if ent.get(key):
+            ent[key] = _to_mmyyyy(ent[key])
+
+    if intent in ("add_expense", "edit_expense"):
+        if not ent.get("category") and ent.get("category_name"):
+            ent["category"] = ent["category_name"]
+        if intent == "add_expense":
+            for alt in ("merchant", "merchant_name", "name", "expense"):
+                if not ent.get("expense_name") and ent.get(alt):
+                    ent["expense_name"] = ent[alt]
+            if not ent.get("expense_date") and ent.get("date"):
+                ent["expense_date"] = _to_ddmmyyyy(ent["date"])
+            if isinstance(ent.get("expense_name"), str):
+                ent["expense_name"] = normalize_expense_name(ent["expense_name"])
+        else:
+            for field in ("expense_name", "amount", "category", "expense_date",
+                          "payment_method", "notes"):
+                if ent.get("new_" + field) is not None:
+                    ent[field] = ent.pop("new_" + field)
+        if ent.get("payment_method"):
+            ent["payment_method"] = (
+                normalize_payment_method(str(ent["payment_method"]))
+                or ent["payment_method"]
+            )
+
+    elif intent in ("create_budget", "edit_budget", "delete_budget"):
+        if not ent.get("category_name") and ent.get("category"):
+            ent["category_name"] = ent["category"]
+        if ent.get("budget_amount") is None:
+            for alt in ("new_budget_amount", "amount"):
+                if ent.get(alt) is not None:
+                    ent["budget_amount"] = ent[alt]
+                    break
+
+    elif intent == "transaction_query":
+        if ent.get("query_type"):
+            ent["query_type"] = str(ent["query_type"]).lower()
+        if ent.get("limit") is not None:
+            try:
+                ent["limit"] = max(1, int(ent["limit"]))
+            except (TypeError, ValueError):
+                ent.pop("limit", None)
+
+    elif intent == "budget_query":
+        if ent.get("query_type"):
+            ent["query_type"] = str(ent["query_type"]).lower()
+
+    return ent
+
+
+def _normalize_analytics_entities(entities, message):
+    """
+    Turn whatever the LLM returned for an analytics question into entities
+    that analytics_node can answer. A single-period question with no period
+    defaults to the current month (never asks "which month?").
+
+    Returns None when the request is a genuine comparison with missing months.
+    """
+    ent = _normalize_llm_entities("analytics", entities)
+    text = str(message or "")
+    try:
+        analytics_type = ent.get("analytics_type")
+        if (
+            analytics_type
+            and analytics_type not in _KNOWN_ANALYTICS_TYPES
+            and analytics_type not in ADVANCED_ANALYTICS_TYPES
+        ):
+            ent.pop("analytics_type", None)
+            analytics_type = None
+
+        if not analytics_type:
+            if ent.get("current_month") and ent.get("previous_month"):
+                ent["analytics_type"] = "category_change_analysis"
+                return ent
+            if re.search(r"\b(?:compare|comparison|versus|vs\.?)\b", text, re.IGNORECASE):
+                return None
+            detected = detect_period_analytics_request(text)
+            if detected:
+                return {**ent, **detected}
+            analytics_type = "category_spending" if ent.get("category_name") else "spending_summary"
+            ent["analytics_type"] = analytics_type
+
+        if analytics_type in ADVANCED_ANALYTICS_TYPES:
+            return ent
+
+        today = _dt.datetime.now(_dt.timezone(_dt.timedelta(hours=5, minutes=30))).date()
+        if analytics_type == "category_change_analysis" and not (
+            ent.get("current_month") and ent.get("previous_month")
+        ):
+            current = today.replace(day=1)
+            ent["current_month"] = current.strftime("%m-%Y")
+            ent["previous_month"] = (current - _dt.timedelta(days=1)).strftime("%m-%Y")
+        if analytics_type == "category_budget_status" and not ent.get("budget_month"):
+            ent["budget_month"] = today.strftime("%m-%Y")
+
+        if not (ent.get("start_date") and ent.get("end_date")):
+            start, end = _resolve_analytics_period(text)
+            ent["start_date"] = start.strftime("%d-%m-%Y")
+            ent["end_date"] = end.strftime("%d-%m-%Y")
+        if not ent.get("period_label"):
+            start = _dt.datetime.strptime(ent["start_date"], "%d-%m-%Y").date()
+            end = _dt.datetime.strptime(ent["end_date"], "%d-%m-%Y").date()
+            ent["period_label"] = _period_label_for(start, end)
+        return ent
+    except (ValueError, TypeError, KeyError):
+        return None
+
+
+def _latest_expense_id():
+    """ID of the newest expense (by date, then id), or None."""
+    try:
+        expenses = get_expenses_tool.invoke({})
+    except Exception:
+        return None
+    best_id, best_key = None, None
+    for expense in expenses or []:
+        try:
+            expense_id = int(expense.get("expense_id"))
+        except (TypeError, ValueError):
+            continue
+        try:
+            day = _dt.datetime.strptime(
+                str(_to_ddmmyyyy(expense.get("expense_date"))), "%d-%m-%Y"
+            ).date()
+        except ValueError:
+            day = _dt.date.min
+        if best_key is None or (day, expense_id) > best_key:
+            best_key, best_id = (day, expense_id), expense_id
+    return best_id
+
+
+_READ_ONLY_INTENTS = {"analytics", "transaction_query", "budget_query"}
+_WRITE_INTENTS = {
+    "add_expense", "edit_expense", "delete_expense",
+    "create_budget", "edit_budget", "delete_budget",
+}
+_COMPOUND_SPLIT_PATTERN = re.compile(
+    r"\?+\s+(?=\S)"
+    r"|\s*;\s*"
+    r"|\s+(?:and\s+also|as\s+well\s+as|and\s+then|plus)\s+"
+    r"|\s+(?:and|also)\s+(?=(?:show|list|find|display|search|what|which|how|"
+    r"when|compare|tell|give|count|add|record|log|delete|remove|set|create|edit|update|change)\b)",
+    re.IGNORECASE,
+)
+
+
+def _classify_compound_message(message):
+    """
+    Detect several independent questions in one message ("How much did I spend
+    last month and show my UPI transactions?"). Each part is classified in an
+    isolated, context-free supervisor call, so filters never leak between them.
+
+    Returns a state update, or None when the message is a single request.
+    """
+    text = str(message or "").strip()
+    if len(text.split()) < 6:
+        return None
+    raw_parts = [
+        part.strip(" ,.?!") for part in _COMPOUND_SPLIT_PATTERN.split(text)
+        if part and part.strip(" ,.?!")
+    ]
+    if not 2 <= len(raw_parts) <= 5 or any(len(p.split()) < 3 for p in raw_parts):
+        return None
+
+    collected = []
+    for part in raw_parts:
+        try:
+            sub = supervisor_node({"messages": [HumanMessage(content=part)], "_compound_depth": 1})
+        except Exception:
+            return None
+        collected.append((part, sub))
+
+    intents = [str(sub.get("intent")) for _, sub in collected]
+    has_write = any(i in _WRITE_INTENTS for i in intents)
+    has_read = any(i in _READ_ONLY_INTENTS for i in intents)
+    if has_write and has_read:
+        response = (
+            "I can answer several read-only questions together. Please ask any "
+            "request to add, edit, delete or change a budget separately so I "
+            "can confirm it with you."
+        )
+        return {
+            "multi_requests": [],
+            "needs_clarification": True,
+            "response": response,
+            "messages": [AIMessage(content=response)],
+        }
+    if has_write or not all(i in _READ_ONLY_INTENTS for i in intents):
+        return None
+    if any(sub.get("needs_clarification") or sub.get("multi_requests") for _, sub in collected):
+        return None
+
+    requests = [
+        {"intent": str(sub["intent"]), "request": part,
+         "entities": dict(sub.get("entities") or {})}
+        for part, sub in collected
+    ]
+    return {
+        "multi_requests": requests,
+        "intent": requests[-1]["intent"],
+        "entities": requests[-1]["entities"],
+        "needs_clarification": False,
+        "response": "",
+    }
+
+
+def _prepare_multi_entities(intent, entities, request_text):
+    """Normalise one sub-request's entities before its handler runs."""
+    ent = _normalize_llm_entities(intent, dict(entities or {}))
+    if intent == "analytics":
+        ent = _normalize_analytics_entities(ent, request_text) or ent
+    return ent
+
+
+def supervisor_node(state: FinSightState):    """
     Classify the user's request and preserve conversation context.
 
     If the chatbot is waiting for a transaction selection, interpret
@@ -5513,6 +5878,12 @@ def supervisor_node(state: FinSightState):
     from zoneinfo import ZoneInfo as _det_zone
     _det_today = _det_datetime.now(_det_zone("Asia/Kolkata")).date()
 
+    # Several independent questions in one message are answered together.
+    if not state.get("needs_clarification") and not state.get("_compound_depth"):
+        _compound = _classify_compound_message(latest_message)
+        if _compound is not None:
+            return _compound
+
     # Category budget status takes precedence over category spending totals.
     _budget_category = detect_analytics_category(latest_message)
     if (
@@ -5626,10 +5997,40 @@ def supervisor_node(state: FinSightState):
             "needs_clarification": False, "response": ""
         }
 
+    # "Show Food transactions" / "Show my Food expenses" are listing requests.
+    # Without this they were swallowed by the category-total detectors.
+    _wants_listing = bool(re.search(
+        r"\b(?:transactions?|purchases?)\b", latest_message, re.IGNORECASE
+    )) or (
+        bool(detect_analytics_category(latest_message))
+        and re.search(r"\b(?:show|list|find|display|search)\b.*\bexpenses?\b",
+                      latest_message, re.IGNORECASE)
+        and not re.search(
+            r"\b(?:total|spending|spent|spend|how\s+much|percentage|percent|share|budget)\b",
+            latest_message, re.IGNORECASE)
+    )
+    if _wants_listing and not re.search(
+        r"\b(?:add|record|log|edit|update|change|delete|remove|compare|how\s+many|"
+        r"number\s+of|count|highest|largest|biggest|most\s+expensive|top)\b",
+        latest_message, re.IGNORECASE,
+    ):
+        _listing = detect_transaction_filter_request(latest_message)
+        if _listing:
+            return {
+                "intent": "transaction_query", "entities": _listing,
+                "needs_clarification": False, "response": "",
+            }
+
     # Budget creation is a write operation, but preparation and approval remain
     # in the existing workflow. No database write occurs in this detector.
     if re.search(r"^\s*(?:please\s+)?(?:set|create)\b.*\bbudget\b", latest_message, re.IGNORECASE):
-        _amount_match = re.search(r"(?:₹|rs\.?\s*)?([\d][\d,]*(?:\.\d{1,2})?)", latest_message, re.IGNORECASE)
+        _amount_match = None
+        for _candidate in re.finditer(
+            r"(?:₹\s*|\brs\.?\s*|\b(?:to|of|at|for)\s+(?:₹\s*|rs\.?\s*)?)"
+            r"(\d[\d,]*(?:\.\d{1,2})?)(?!\s*[-/]\s*\d)",
+            latest_message, re.IGNORECASE,
+        ):
+            _amount_match = _candidate
         _category_names = detect_analytics_categories(latest_message)
         _category_name = _category_names[0] if _category_names else None
         _budget_entities = {"budget_month": _det_today.strftime("%m-%Y")}
@@ -5637,8 +6038,30 @@ def supervisor_node(state: FinSightState):
             _budget_entities["category_name"] = _category_name
         if _amount_match:
             _budget_entities["budget_amount"] = float(_amount_match.group(1).replace(",", ""))
+        _named_month = _extract_month_year(latest_message)
+        if _named_month:
+            _budget_entities["budget_month"] = _named_month
+        _budget_intent = "create_budget"
+        # "Set my Food budget to 5000" on an existing budget is an update.
+        if _category_name and _amount_match and re.match(
+            r"\s*(?:please\s+)?set\b", latest_message, re.IGNORECASE
+        ):
+            try:
+                _cat = next(
+                    (c for c in get_categories()
+                     if str(c.get("category_name", "")).casefold() == _category_name.casefold()),
+                    None,
+                )
+                _existing = (
+                    get_category_budget(_cat["category_id"], _budget_entities["budget_month"])
+                    if _cat else None
+                )
+                if _existing and float(_existing.get("budget_amount", 0) or 0) > 0:
+                    _budget_intent = "edit_budget"
+            except Exception:
+                pass
         return {
-            "intent": "create_budget", "entities": _budget_entities,
+            "intent": _budget_intent, "entities": _budget_entities,
             "needs_clarification": not bool(_category_name and _amount_match),
             "response": ""
         }
@@ -5942,7 +6365,13 @@ def supervisor_node(state: FinSightState):
         and state.get("transaction_resolution_status") != "needs_selection"
     )
 
-    if edit_or_delete_request or continuing_edit_identity:
+    _editing_selected_field = bool(
+        state.get("intent") == "edit_expense"
+        and state.get("selected_transaction")
+        and re.search(r"\b(?:amount|date|category|payment|name|notes?)\b",
+                      latest_message, re.IGNORECASE)
+    )
+    if (edit_or_delete_request and not _editing_selected_field) or continuing_edit_identity:
         # Strip the action and transaction wording from a complete request.
         search_text = latest_message.strip()
         search_text = re.sub(
@@ -6005,6 +6434,27 @@ def supervisor_node(state: FinSightState):
             flags=re.IGNORECASE,
         )
         search_text = re.sub(r"\s+", " ", search_text).strip(" .,:;!?-")
+
+        search_text = re.sub(r"^(?:my\s+)?(?:last|latest|most recent|newest|recent)\s+(?:transaction|expense)$", "last", search_text, flags=re.IGNORECASE)
+        if re.fullmatch(
+            r"(?:last|latest|most recent|newest|recent)(?:\s+one)?",
+            search_text, re.IGNORECASE,
+        ):
+            _latest_id = _latest_expense_id()
+            if _latest_id is not None:
+                return {
+                    "intent": (
+                        "delete_expense"
+                        if re.search(r"\b(?:delete|remove)\b", latest_message, re.IGNORECASE)
+                        else "edit_expense"
+                    ),
+                    "entities": {},
+                    "selected_transaction": None,
+                    "selected_transaction_id": _latest_id,
+                    "transaction_resolution_status": "selected",
+                    "needs_clarification": False,
+                    "response": "",
+                }
 
         if not search_text:
             response = (
@@ -7417,6 +7867,19 @@ def supervisor_node(state: FinSightState):
         re.IGNORECASE
     )
 
+    if re.fullmatch(
+        r"\s*(?:bye|goodbye|good\s*bye|see\s+you(?:\s+later)?|exit|quit|"
+        r"end\s+(?:the\s+)?(?:chat|conversation)|that'?s\s+all)[!.?\s]*",
+        latest_message, re.IGNORECASE,
+    ):
+        return {"intent": "end_chat", "entities": {},
+                "needs_clarification": False, "response": ""}
+
+    if re.fullmatch(r"\s*help[!.?\s]*", latest_message, re.IGNORECASE):
+        return {"intent": "general_question",
+                "entities": {"response_type": "capabilities"},
+                "needs_clarification": False, "response": ""}
+
     # Return a deterministic response type for simple greetings.
     if greeting_pattern.fullmatch(latest_message):
         return {
@@ -7596,7 +8059,7 @@ def supervisor_node(state: FinSightState):
             }
 
     # Resolve current-vs-previous-week comparisons without an LLM call.
-    weekly_comparison_request = detect_week_comparison_request(latest_message)
+    weekly_comparison_request = detect_week_period_comparison_request(latest_message)
     if weekly_comparison_request:
         return {"intent": "analytics", "entities": weekly_comparison_request,
                 "needs_clarification": False, "response": ""}
@@ -7804,7 +8267,20 @@ def supervisor_node(state: FinSightState):
         }
 
     # Parse new expense requests deterministically and ask only for missing fields.
-    if re.search(r"\b(?:add|record|log|save)\b", latest_message, re.IGNORECASE):
+    _looks_like_add = bool(
+        (
+            re.search(r"\b(?:add|record|log)\b", latest_message, re.IGNORECASE)
+            or re.search(r"\bsave\s+(?:an?\s+|this\s+|the\s+)?(?:expense|transaction|purchase)\b",
+                         latest_message, re.IGNORECASE)
+        )
+        and (
+            re.search(r"\d", latest_message)
+            or re.search(r"\b(?:expense|transaction|purchase|bill)\b", latest_message, re.IGNORECASE)
+        )
+        and not re.search(r"\bbudget\b", latest_message, re.IGNORECASE)
+        and not re.match(r"\s*(?:how|what|which|why|when|where|who)\b", latest_message, re.IGNORECASE)
+    )
+    if _looks_like_add:
         expense_entities = _parse_add_expense_details(latest_message)
         if any(expense_entities.get(field) for field in (
             "expense_name", "amount", "category", "expense_date", "payment_method"
@@ -7826,7 +8302,7 @@ def supervisor_node(state: FinSightState):
     # A direct command such as "Increase my Shopping budget to ₹6,000"
     # must not depend on the model returning a perfectly formed JSON object.
     budget_update_match = re.search(
-        r"\b(?:increase|raise|update|change|set)\s+"
+        r"\b(?:increase|raise|decrease|reduce|lower|cut|update|change|set)\s+"
         r"(?:my\s+)?(?P<category>.+?)\s+budget\s+to\s+"
         r"(?:₹\s*|rs\.?\s*)?(?P<amount>\d[\d,]*(?:\.\d{1,2})?)\b",
         latest_message,
@@ -7902,6 +8378,14 @@ def supervisor_node(state: FinSightState):
         result = _parse_supervisor_result(model, conversation)
     except Exception as error:
         print("[SUPERVISOR PARSE ERROR]", type(error).__name__, flush=True)
+        # Spending questions can still be answered without the LLM.
+        if re.search(r"\b(?:spend|spent|spending|expenses?)\b", latest_message, re.IGNORECASE):
+            _fallback_entities = _normalize_analytics_entities({}, latest_message)
+            if _fallback_entities:
+                return {
+                    "intent": "analytics", "entities": _fallback_entities,
+                    "needs_clarification": False, "response": "",
+                }
         response = (
             "I couldn't confidently interpret that request. Please rephrase it "
             "with the spending period or transaction details you mean."
@@ -7914,7 +8398,7 @@ def supervisor_node(state: FinSightState):
 
     # Extract the intent, entities and any independent requests returned by the LLM.
     detected_intent = result.intent
-    detected_entities = dict(result.entities or {})
+    detected_entities = _normalize_llm_entities(detected_intent, dict(result.entities or {}))
 
     # Handle multiple independent questions as one read-only batch. A batch
     # containing a write operation is deliberately stopped here so that it
@@ -8343,6 +8827,15 @@ def supervisor_node(state: FinSightState):
         # Preserve the LLM's clarification result for other requests.
         needs_clarification = result.needs_clarification
         clarification_question = result.clarification_question
+
+    # Analytics from the LLM may lack analytics_type or a period. Resolve them
+    # deterministically (default: current month) instead of asking "which month?".
+    if detected_intent == "analytics":
+        _normalised = _normalize_analytics_entities(detected_entities, latest_message)
+        if _normalised is not None:
+            detected_entities = _normalised
+            needs_clarification = False
+            clarification_question = None
 
     # Recheck required fields after preserving and resolving expense details.
     if detected_intent == "add_expense":
@@ -8842,7 +9335,7 @@ def budget_query_node(state: FinSightState):
                         f"| {item['category_name']} | ₹{spent:,.2f} | ₹{allocated:,.2f} | "
                         f"₹{remaining:,.2f} | {utilisation:.1f}% | {status} |"
                     )
-                response = "\\n".join(lines)
+                response = "\n".join(lines)
             return {"response": response, "messages": [AIMessage(content=response)], "needs_clarification": False}
 
         if query_type == "category_status" or category_name:
@@ -10875,7 +11368,7 @@ def edit_preparation_node(state: FinSightState):
         f"{original['expense_id']}:\n\n"
         f"{changes_display}\n\n"
         "Would you like me to apply these changes?\n\n"
-        "Reply Yes to approve, No to reject, or Cancel to discard."
+        "Reply Yes to approve, No to reject, or Cancel to discard.\n"
         "No database updates have been executed."
     )
 
@@ -11078,6 +11571,10 @@ def approval_response_node(state: FinSightState):
             "approval_status": "cancelled",
             "pending_operation": None,
             "approval_decision": "cancelled",
+            "selected_transaction": None,
+            "selected_transaction_id": None,
+            "matching_transactions": [],
+            "transaction_resolution_status": "not_required",
             "response": response,
             "messages": [AIMessage(content=response)]
         }
@@ -11567,7 +12064,7 @@ def multi_intent_node(state: FinSightState):
         isolated_state = {
             **state,
             "intent": intent,
-            "entities": dict(item.get("entities") or {}),
+            "entities": _prepare_multi_entities(intent, item.get("entities"), request_text),
             "messages": [HumanMessage(content=request_text)],
             "multi_requests": [],
             "needs_clarification": False,
