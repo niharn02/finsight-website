@@ -1222,6 +1222,48 @@ def analytics_node(state: FinSightState):
     # --------------------------------------------------
     # Reusable analytics outputs added in Step 3.
     # --------------------------------------------------
+    if analytics_type == "payment_method_comparison":
+        try:
+            result = get_payment_method_analysis(start_date, end_date)
+            available = {
+                str(item.get("payment_method") or "").casefold(): item
+                for item in result.get("payment_methods", [])
+            }
+            requested = entities.get("payment_methods") or []
+            lines = [f"**Payment Method Comparison — {period_label}**", ""]
+            totals = []
+            for method in requested:
+                item = available.get(str(method).casefold(), {})
+                amount = float(item.get("total_spending") or 0)
+                count = int(item.get("transaction_count") or 0)
+                percentage = float(item.get("percentage") or 0)
+                totals.append((method, amount))
+                lines.append(
+                    f"- **{method}:** ₹{amount:,.2f} "
+                    f"({count} transactions; {percentage:.2f}% of spending)"
+                )
+            if len(totals) >= 2:
+                highest = max(totals, key=lambda row: row[1])
+                lowest = min(totals, key=lambda row: row[1])
+                difference = highest[1] - lowest[1]
+                if difference == 0:
+                    lines.extend(["", "Both methods had the same total spending."])
+                else:
+                    lines.extend([
+                        "",
+                        f"**Difference:** ₹{difference:,.2f} more was spent through "
+                        f"**{highest[0]}** than **{lowest[0]}**.",
+                    ])
+            response = "\n".join(lines)
+        except Exception as error:
+            print("[PAYMENT METHOD COMPARISON ERROR]", str(error), flush=True)
+            response = "I couldn't compare those payment methods. Please try again."
+        return {
+            "response": response,
+            "messages": [AIMessage(content=response)],
+            "needs_clarification": False,
+        }
+
     if analytics_type == "payment_method_analysis":
         try:
             result = get_payment_method_analysis(start_date, end_date)
@@ -2698,18 +2740,21 @@ def detect_simple_budget_query(message):
     return None
 
 
-def detect_week_period_comparison_request(message):
+def detect_week_period_comparison_request(message, today=None):
     """Detect current-vs-previous-week and first-vs-second-week comparisons."""
     text = str(message).strip().casefold()
-    current_week_comparison = detect_week_comparison_request(text)
+    current_week_comparison = detect_week_comparison_request(text, today=today)
     if current_week_comparison:
         return current_week_comparison
     if not re.search(r"\bcompare\b|\bcomparison\b", text):
         return None
-    if not re.search(r"\bfirst\s+and\s+second\s+weeks?\b", text):
+    if not (
+        re.search(r"\bfirst\s+and\s+second\s+weeks?\b", text)
+        or re.search(r"\bfirst\s+week\b.*\bsecond\s+week\b", text)
+    ):
         return None
 
-    start, _ = _resolve_analytics_period(text)
+    start, _ = _resolve_analytics_period(text, today=today)
     first_start = start.replace(day=1)
     first_end = first_start.replace(day=7)
     second_start = first_start.replace(day=8)
@@ -2747,6 +2792,54 @@ def _resolve_analytics_period(message, today=None):
         return selected_date, selected_date
     if re.search(r"\btoday\b", text):
         return today, today
+
+    # Resolve ordinal weeks within a calendar month before broader week/month
+    # fallbacks. Calendar-week buckets are 1–7, 8–14, 15–21 and 22–month-end.
+    ordinal_week = re.search(
+        r"\b(first|1st|second|2nd|third|3rd|fourth|4th)\s+week\b",
+        text,
+        re.IGNORECASE,
+    )
+    if ordinal_week:
+        month_start = today.replace(day=1)
+        month_names = {
+            "jan": 1, "january": 1, "feb": 2, "february": 2,
+            "mar": 3, "march": 3, "apr": 4, "april": 4,
+            "may": 5, "jun": 6, "june": 6, "jul": 7, "july": 7,
+            "aug": 8, "august": 8, "sep": 9, "sept": 9, "september": 9,
+            "oct": 10, "october": 10, "nov": 11, "november": 11,
+            "dec": 12, "december": 12,
+        }
+        named_month = re.search(
+            r"\b(january|february|march|april|may|june|july|august|"
+            r"september|sept|october|november|december|jan|feb|mar|apr|"
+            r"jun|jul|aug|sep|oct|nov|dec)\s+(20\d{2})\b",
+            text,
+            re.IGNORECASE,
+        )
+        numeric_month = re.search(r"\b(0?[1-9]|1[0-2])[-/](20\d{2})\b", text)
+        if named_month:
+            month_start = date(
+                int(named_month.group(2)),
+                month_names[named_month.group(1).casefold()],
+                1,
+            )
+        elif numeric_month:
+            month_start = date(
+                int(numeric_month.group(2)), int(numeric_month.group(1)), 1
+            )
+        week_number = {
+            "first": 1, "1st": 1, "second": 2, "2nd": 2,
+            "third": 3, "3rd": 3, "fourth": 4, "4th": 4,
+        }[ordinal_week.group(1).casefold()]
+        last_day = calendar.monthrange(month_start.year, month_start.month)[1]
+        first_day = (week_number - 1) * 7 + 1
+        if first_day > last_day:
+            raise ValueError("The requested week does not exist in this month.")
+        return (
+            month_start.replace(day=first_day),
+            month_start.replace(day=min(first_day + 6, last_day)),
+        )
 
     # Resolve weeks and years before named-month parsing.
     current_week_start = today - timedelta(days=today.weekday())
@@ -3883,7 +3976,7 @@ def detect_period_analytics_request(message):
 
         "weekly_highest": r"\b(?:which|what)\s+week\s+(?:did\s+i\s+spend\s+the\s+most|had\s+the\s+highest\s+spending|was\s+the\s+most\s+expensive)\b",
         "category_highest_percentage": r"\b(?:which|what)\s+categor(?:y|ies)\s+(?:accounts?\s+for|has|had)\s+(?:the\s+)?highest\s+percentage\b|\bhighest\s+percentage\s+of\s+(?:my\s+)?spending\b",
-        "category_percentages": r"\b(?:category|categories)[\s-]+(?:wise[\s-]+)?(?:spending|expenses?)\b|\bspending\s+by\s+categor(?:y|ies)\b|\bcategory\s+breakdown\b|\bcategory[\s-]+percentages\b|\b(?:spending|expenses?)\s+(?:split|divided|broken\s+down)\s+by\s+categor(?:y|ies)\b|\bwhat\s+did\s+i\s+spend\s+on\s+each\s+categor(?:y|ies)\b",
+        "category_percentages": r"\b(?:category|categories)[\s-]+(?:wise[\s-]+)?(?:spending|expenses?)\b|\bspending\s+categor(?:y|ies)[\s-]+wise\b|\bspending\s+by\s+categor(?:y|ies)\b|\bcategory\s+breakdown\b|\bcategory[\s-]+percentages\b|\b(?:spending|expenses?)\s+(?:split|divided|broken\s+down)\s+by\s+categor(?:y|ies)\b|\bwhat\s+did\s+i\s+spend\s+on\s+each\s+categor(?:y|ies)\b",
         "payment_method_analysis": r"\b(?:payment\s+methods?|payment\s+method\s+analysis|spending\s+by\s+payment\s+methods?|(?:spending|expenses?)\s+(?:split|divided|broken\s+down)\s+by\s+payment\s+methods?|how\s+did\s+i\s+pay|what\s+did\s+i\s+use\s+to\s+pay)\b",
         "top_expenses": r"\b(?:top|largest|biggest|highest(?:[-\s]value)?)(?:\s+(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten))?\s+(?:expenses?|transactions|purchases)\b|\b(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:largest|biggest|highest|most\s+expensive)\s+(?:expenses?|transactions|purchases)\b|\bmost\s+expensive\s+purchases\b|\bhighest[-\s]value(?:\s+\w+)?\s+expenses?\b|\bmost\s+expensive\s+transactions?\b|\b(?:what\s+were|show\s+me|list)\s+(?:my\s+)?(?:biggest|largest|most\s+expensive)\s+(?:purchases|transactions?)\b",
         "unusual_expenses": r"\b(?:unusual|abnormal|outlier|unexpected|unusually\s+(?:high|large|expensive))\s+(?:expenses?|transactions?|purchases)\b|\b(?:any|are there|were there|did i have)\s+(?:any\s+)?(?:unusual|abnormal|unexpected|unusually\s+(?:high|large))\s+(?:expenses?|transactions?|purchases)\b",
@@ -3932,6 +4025,17 @@ def detect_period_analytics_request(message):
         period_label = str(start.year)
     elif extended_period_label:
         period_label = extended_period_label
+    elif re.search(r"\b(first|1st|second|2nd|third|3rd|fourth|4th)\s+week\b", message):
+        ordinal = re.search(
+            r"\b(first|1st|second|2nd|third|3rd|fourth|4th)\s+week\b",
+            message,
+            re.IGNORECASE,
+        ).group(1).casefold()
+        ordinal_label = {
+            "first": "1st", "1st": "1st", "second": "2nd", "2nd": "2nd",
+            "third": "3rd", "3rd": "3rd", "fourth": "4th", "4th": "4th",
+        }[ordinal]
+        period_label = f"{ordinal_label} week of {start.strftime('%B %Y')}"
     else:
         period_label = start.strftime("%B %Y")
 
@@ -4699,7 +4803,8 @@ def detect_category_rank_request(message):
         r"contributes?\s+(?:the\s+)?most|"
         r"has?\s+the\s+largest\s+share|"
         r"costs?\s+me\s+the\s+most|"
-        r"is\s+the\s+most\s+expensive)\b|"
+        r"is\s+the\s+most\s+expensive|"
+        r"was\s+highest|is\s+highest|had\s+the\s+highest\s+spending)\b|"
         r"\bmost\s+spent\s+categor(?:y|ies)\b|"
         r"\bwhere\s+(?:(?:am\s+i|do\s+i)\s+spend(?:ing)?|did\s+i\s+spend)\s+(?:the\s+)?most"
         r"(?:\s+(?:money|of\s+my\s+money))?\b",
@@ -5143,6 +5248,7 @@ _KNOWN_ANALYTICS_TYPES = {
     "category_percentage_comparison", "category_highest_percentage",
     "category_percentages", "weekly_highest", "weekly_summary",
     "multi_category_spending", "category_spending",
+    "payment_method_comparison", "weekly_period_comparison",
 }
 
 
@@ -5357,6 +5463,133 @@ def _latest_expense_id():
     return best_id
 
 
+
+
+def resolve_analytics_week_followup(message, previous_intent, previous_entities):
+    """Resolve 'and second week?' using the preceding first-week analytics period."""
+    if previous_intent != "analytics":
+        return None
+    previous_entities = dict(previous_entities or {})
+    if previous_entities.get("analytics_type") not in {
+        "total_spending", "spending_summary", "category_percentages",
+        "average_daily_spending", "top_expenses",
+    }:
+        return None
+
+    match = re.fullmatch(
+        r"\s*(?:(?:and|what about|how about|then)\s+)?"
+        r"(first|1st|second|2nd|third|3rd|fourth|4th)\s+week[?.!\s]*",
+        str(message or ""),
+        re.IGNORECASE,
+    )
+    if not match:
+        return None
+
+    start_text = previous_entities.get("start_date")
+    if not start_text:
+        return None
+    try:
+        reference = _dt.datetime.strptime(start_text, "%d-%m-%Y").date()
+    except (TypeError, ValueError):
+        return None
+
+    # The prior period must be a day-bucket within the same calendar month.
+    if reference.day not in (1, 8, 15, 22):
+        return None
+    week_number = {
+        "first": 1, "1st": 1, "second": 2, "2nd": 2,
+        "third": 3, "3rd": 3, "fourth": 4, "4th": 4,
+    }[match.group(1).casefold()]
+    month_start = reference.replace(day=1)
+    last_day = calendar.monthrange(reference.year, reference.month)[1]
+    first_day = (week_number - 1) * 7 + 1
+    if first_day > last_day:
+        return None
+    end_day = min(first_day + 6, last_day)
+
+    result = dict(previous_entities)
+    result["start_date"] = month_start.replace(day=first_day).strftime("%d-%m-%Y")
+    result["end_date"] = month_start.replace(day=end_day).strftime("%d-%m-%Y")
+    ordinal = {1: "1st", 2: "2nd", 3: "3rd", 4: "4th"}[week_number]
+    result["period_label"] = f"{ordinal} week of {month_start.strftime('%B %Y')}"
+    return result
+
+
+def detect_payment_method_comparison_request(message, today=None):
+    """Extract two or more payment methods for a read-only spending comparison."""
+    text = str(message or "").strip()
+    if not re.search(r"\b(?:compare|comparison|versus|vs\.?)\b", text, re.IGNORECASE):
+        return None
+    if not re.search(r"\b(?:spend|spent|spending|expenses?|cost)\b", text, re.IGNORECASE):
+        return None
+
+    method_pattern = re.compile(
+        r"\b(UPI|Cash|Credit\s+Card|Debit\s+Card|Net\s+Banking|"
+        r"Internet\s+Banking|Card)\b",
+        re.IGNORECASE,
+    )
+    methods = []
+    for match in method_pattern.finditer(text):
+        canonical = normalize_payment_method(match.group(1))
+        if canonical and canonical.casefold() not in {m.casefold() for m in methods}:
+            methods.append(canonical)
+    if len(methods) < 2:
+        return None
+
+    start, end = _resolve_analytics_period(text, today=today)
+    label = (
+        start.strftime("%B %Y")
+        if (start.year, start.month) == (end.year, end.month)
+        else f"{start.strftime('%d %b %Y')} – {end.strftime('%d %b %Y')}"
+    )
+    return {
+        "analytics_type": "payment_method_comparison",
+        "payment_methods": methods,
+        "start_date": start.strftime("%d-%m-%Y"),
+        "end_date": end.strftime("%d-%m-%Y"),
+        "period_label": label,
+    }
+
+
+def _deterministic_read_only_request(message):
+    """Classify supported read-only analytics without relying on Groq JSON."""
+    week_comparison = detect_week_period_comparison_request(message)
+    if week_comparison:
+        return {
+            "intent": "analytics",
+            "entities": week_comparison,
+            "needs_clarification": False,
+            "response": "",
+        }
+
+    payment_comparison = detect_payment_method_comparison_request(message)
+    if payment_comparison:
+        return {
+            "intent": "analytics",
+            "entities": payment_comparison,
+            "needs_clarification": False,
+            "response": "",
+        }
+
+    category_rank = detect_category_rank_request(message)
+    if category_rank:
+        return {
+            "intent": "analytics",
+            "entities": category_rank,
+            "needs_clarification": False,
+            "response": "",
+        }
+
+    detected = detect_period_analytics_request(message)
+    if detected:
+        return {
+            "intent": "analytics",
+            "entities": detected,
+            "needs_clarification": False,
+            "response": "",
+        }
+    return None
+
 _READ_ONLY_INTENTS = {"analytics", "transaction_query", "budget_query"}
 _WRITE_INTENTS = {
     "add_expense", "edit_expense", "delete_expense",
@@ -5367,7 +5600,9 @@ _COMPOUND_SPLIT_PATTERN = re.compile(
     r"|\s*;\s*"
     r"|\s+(?:and\s+also|as\s+well\s+as|and\s+then|plus)\s+"
     r"|\s+(?:and|also)\s+(?=(?:show|list|find|display|search|what|which|how|"
-    r"when|compare|tell|give|count|add|record|log|delete|remove|set|create|edit|update|change)\b)",
+    r"when|compare|tell|give|count|add|record|log|delete|remove|set|create|edit|update|change)\b)"
+    r"|\s+and\s+(?=(?:my\s+)?(?:average|top\s+\d+|category|payment\s+method|"
+    r"weekly|monthly|total\s+spending)\b)",
     re.IGNORECASE,
 )
 
@@ -5392,10 +5627,15 @@ def _classify_compound_message(message):
 
     collected = []
     for part in raw_parts:
-        try:
-            sub = supervisor_node({"messages": [HumanMessage(content=part)], "_compound_depth": 1})
-        except Exception:
-            return None
+        sub = _deterministic_read_only_request(part)
+        if sub is None:
+            try:
+                sub = supervisor_node({
+                    "messages": [HumanMessage(content=part)],
+                    "_compound_depth": 1,
+                })
+            except Exception:
+                return None
         collected.append((part, sub))
 
     intents = [str(sub.get("intent")) for _, sub in collected]
@@ -5860,6 +6100,19 @@ def supervisor_node(state: FinSightState):
             "response": "",
         }
 
+    week_followup = resolve_analytics_week_followup(
+        latest_message,
+        state.get("intent"),
+        state.get("entities") or {},
+    )
+    if week_followup:
+        return {
+            "intent": "analytics",
+            "entities": week_followup,
+            "needs_clarification": False,
+            "response": "",
+        }
+
     # Follow-ups to a transaction list ("Only last month", "What about
     # November?", "Only show the highest five") keep the earlier filters.
     transaction_followup = resolve_transaction_followup(
@@ -5938,6 +6191,17 @@ def supervisor_node(state: FinSightState):
                 "period": {"start_date": _compare_entities["start_date"], "end_date": _compare_entities["end_date"], "period_label": _compare_entities["period_label"]}
             },
             "needs_clarification": False, "response": ""
+        }
+
+    # Compare two payment methods deterministically; do not send this
+    # structured read-only request through Groq's JSON parser.
+    _payment_comparison = detect_payment_method_comparison_request(latest_message)
+    if _payment_comparison:
+        return {
+            "intent": "analytics",
+            "entities": _payment_comparison,
+            "needs_clarification": False,
+            "response": "",
         }
 
     # Payment-method totals and shares are deterministic database analytics.
@@ -6185,6 +6449,14 @@ def supervisor_node(state: FinSightState):
             "needs_clarification": False,
             "response": "",
         }
+
+    # Route supported period-based analytics deterministically. This covers
+    # category breakdowns, first/second calendar weeks, averages and ranked
+    # expenses, preventing a Groq JSON parse failure from degrading them into
+    # a generic monthly total.
+    _deterministic_analytics = _deterministic_read_only_request(latest_message)
+    if _deterministic_analytics:
+        return _deterministic_analytics
 
     # --------------------------------------------------
     # Give an explicitly named category priority over generic total spending.
