@@ -157,3 +157,126 @@ def test_latest_transaction_phrases_are_normalised_for_resolution():
         flags=re.IGNORECASE,
     )
     assert normalised == "last"
+
+
+def test_category_wise_spending_phrase_is_detected():
+    result = graph.detect_period_analytics_request(
+        "Show my spending category-wise this month."
+    )
+    assert result is not None
+    assert result["analytics_type"] == "category_percentages"
+
+
+def test_first_week_period_resolves_to_first_seven_calendar_days():
+    from datetime import date
+
+    start, end = graph._resolve_analytics_period(
+        "How much did I spend in the first week of this month?",
+        today=date(2026, 12, 7),
+    )
+    assert start == date(2026, 12, 1)
+    assert end == date(2026, 12, 7)
+
+
+def test_first_and_second_week_comparison_phrase_is_detected():
+    from datetime import date
+
+    result = graph.detect_week_period_comparison_request(
+        "Compare my first week and second week spending",
+        today=date(2026, 12, 7),
+    )
+    assert result is not None
+    assert result["analytics_type"] == "weekly_period_comparison"
+    assert result["first_start_date"] == "01-12-2026"
+    assert result["first_end_date"] == "07-12-2026"
+    assert result["second_start_date"] == "08-12-2026"
+    assert result["second_end_date"] == "14-12-2026"
+
+
+def test_second_week_followup_reuses_previous_month():
+    result = graph.resolve_analytics_week_followup(
+        "and second week?",
+        "analytics",
+        {
+            "analytics_type": "total_spending",
+            "start_date": "01-12-2026",
+            "end_date": "07-12-2026",
+            "period_label": "1st week of December 2026",
+        },
+    )
+    assert result is not None
+    assert result["start_date"] == "08-12-2026"
+    assert result["end_date"] == "14-12-2026"
+    assert result["period_label"] == "2nd week of December 2026"
+
+
+def test_upi_and_credit_card_comparison_is_detected():
+    from datetime import date
+
+    result = graph.detect_payment_method_comparison_request(
+        "Compare my UPI and Credit Card spending.",
+        today=date(2026, 12, 7),
+    )
+    assert result is not None
+    assert result["analytics_type"] == "payment_method_comparison"
+    assert result["payment_methods"] == ["UPI", "Credit Card"]
+    assert result["start_date"] == "01-12-2026"
+    assert result["end_date"] == "07-12-2026"
+
+
+def test_compound_top_expenses_and_average_daily_spending_are_split(monkeypatch):
+    monkeypatch.setattr(
+        graph,
+        "get_chat_model",
+        lambda: (_ for _ in ()).throw(AssertionError("LLM should not be called")),
+    )
+    result = graph._classify_compound_message(
+        "Show my top 5 expenses and my average daily spending."
+    )
+    assert result is not None
+    assert len(result["multi_requests"]) == 2
+    assert result["multi_requests"][0]["entities"]["analytics_type"] == "top_expenses"
+    assert result["multi_requests"][1]["entities"]["analytics_type"] == "average_daily_spending"
+
+
+def test_compound_total_and_highest_category_are_split(monkeypatch):
+    monkeypatch.setattr(
+        graph,
+        "get_chat_model",
+        lambda: (_ for _ in ()).throw(AssertionError("LLM should not be called")),
+    )
+    result = graph._classify_compound_message(
+        "How much did I spend this month and which category was highest?"
+    )
+    assert result is not None
+    assert len(result["multi_requests"]) == 2
+    assert result["multi_requests"][0]["entities"]["analytics_type"] == "total_spending"
+    assert result["multi_requests"][1]["entities"]["analytics_type"] == "category_rank"
+
+
+def test_payment_method_comparison_node_uses_database_analytics(monkeypatch):
+    monkeypatch.setattr(
+        graph,
+        "get_payment_method_analysis",
+        lambda start, end: {
+            "payment_methods": [
+                {"payment_method": "UPI", "total_spending": 1200, "transaction_count": 3, "percentage": 60},
+                {"payment_method": "Credit Card", "total_spending": 800, "transaction_count": 2, "percentage": 40},
+            ]
+        },
+    )
+    result = graph.analytics_node({
+        "entities": {
+            "analytics_type": "payment_method_comparison",
+            "payment_methods": ["UPI", "Credit Card"],
+            "start_date": "01-12-2026",
+            "end_date": "07-12-2026",
+            "period_label": "December 2026",
+        },
+        "messages": [HumanMessage(content="Compare my UPI and Credit Card spending.")],
+    })
+    assert "UPI" in result["response"]
+    assert "Credit Card" in result["response"]
+    assert "₹1,200.00" in result["response"]
+    assert "₹800.00" in result["response"]
+    assert "₹400.00" in result["response"]
