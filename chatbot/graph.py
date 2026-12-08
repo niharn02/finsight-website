@@ -6940,19 +6940,19 @@ def _supervisor_node_impl(state: FinSightState):
     # Support both "create a budget for a new category called Transport"
     # and "create a category Transport and set budget 2000".
     _starts_budget_creation = bool(re.search(
-        r"^\\s*(?:please\\s+)?(?:set|create)\\b.*\\bbudget\\b",
+        r"^\s*(?:please\s+)?(?:set|create)\b.*\bbudget\b",
         latest_message, re.IGNORECASE,
     ))
     _creates_category_for_budget = bool(
-        re.search(r"^\\s*(?:please\\s+)?(?:create|add)\\s+(?:a\\s+)?(?:new\\s+)?category\\b",
+        re.search(r"^\s*(?:please\s+)?(?:create|add)\s+(?:a\s+)?(?:new\s+)?category\b",
                   latest_message, re.IGNORECASE)
-        and re.search(r"\\bbudget\\b", latest_message, re.IGNORECASE)
+        and re.search(r"\bbudget\b", latest_message, re.IGNORECASE)
     )
     if _starts_budget_creation or _creates_category_for_budget:
         _amount_match = None
         for _candidate in re.finditer(
-            r"(?:₹\\s*|\\brs\\.?\\s*|\\bbudget\\s+(?:of\\s+)?(?:₹\\s*|rs\\.?\\s*)?|\\b(?:to|of|at|for)\\s+(?:₹\\s*|rs\\.?\\s*)?)"
-            r"(\\d[\\d,]*(?:\\.\\d{1,2})?)(?!\\s*[-/]\\s*\\d)",
+            r"(?:₹\s*|\brs\.?\s*|\bbudget\s+(?:of\s+)?(?:₹\s*|rs\.?\s*)?|\b(?:to|of|at|for)\s+(?:₹\s*|rs\.?\s*)?)"
+            r"(\d[\d,]*(?:\.\d{1,2})?)(?!\s*[-/]\s*\d)",
             latest_message, re.IGNORECASE,
         ):
             _amount_match = _candidate
@@ -6961,17 +6961,17 @@ def _supervisor_node_impl(state: FinSightState):
         # cannot identify a category that the user is asking us to create.
         # Extract explicitly named new categories from the request itself.
         _explicit_category_match = re.search(
-            r"\\bcategory\\s+(?:called|named)\\s+"
+            r"\bcategory\s+(?:called|named)\s+"
             r"([A-Za-z][A-Za-z0-9&' -]{0,39}?)"
-            r"(?=\\s+(?:and|then|with|for|to|of|set|budget)\\b|[,.;!?]|$)",
+            r"(?=\s+(?:and|then|with|for|to|of|set|budget)\b|[,.;!?]|$)",
             latest_message, re.IGNORECASE,
         )
         if not _explicit_category_match:
             _explicit_category_match = re.search(
-                r"^\\s*(?:please\\s+)?(?:create|add)\\s+(?:a\\s+)?(?:new\\s+)?"
-                r"category\\s+(?:called\\s+|named\\s+)?"
+                r"^\s*(?:please\s+)?(?:create|add)\s+(?:a\s+)?(?:new\s+)?"
+                r"category\s+(?:called\s+|named\s+)?"
                 r"([A-Za-z][A-Za-z0-9&' -]{0,39}?)"
-                r"(?=\\s+(?:and|then|with|for|to|of|set|budget)\\b|[,.;!?]|$)",
+                r"(?=\s+(?:and|then|with|for|to|of|set|budget)\b|[,.;!?]|$)",
                 latest_message, re.IGNORECASE,
             )
         _category_names = detect_analytics_categories(latest_message)
