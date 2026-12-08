@@ -7030,7 +7030,7 @@ def _supervisor_node_impl(state: FinSightState):
                 _direct_category_name = re.sub(
                     r"^new\s+", "", _direct_category_name, flags=re.IGNORECASE
                 ).strip()
-                if not _direct_category_name:
+                if _direct_category_name.casefold() in {"", "a", "an", "the", "new"}:
                     _direct_category_match = None
 
         _category_names = detect_analytics_categories(latest_message)
