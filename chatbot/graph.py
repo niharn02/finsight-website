@@ -7013,11 +7013,35 @@ def _supervisor_node_impl(state: FinSightState):
                 r"(?=\s+(?:and|then|with|for|to|of|set|budget)\b|[,.;!?]|$)",
                 latest_message, re.IGNORECASE,
             )
+        # Also support the natural form "Create a Transport budget".
+        # This captures category names that may not exist in the database yet.
+        _direct_category_match = None
+        if not _explicit_category_match:
+            _direct_category_match = re.search(
+                r"^\\s*(?:please\\s+)?(?:create|add|set\\s+up)\\s+"
+                r"(?:a\\s+|the\\s+)?"
+                r"([A-Za-z][A-Za-z0-9&' -]{0,39}?)\\s+budget\\b",
+                latest_message, re.IGNORECASE,
+            )
+            if _direct_category_match:
+                _direct_category_name = _direct_category_match.group(1).strip()
+                # "Create a new Transport budget" should retain only the
+                # actual category name, not the introductory word "new".
+                _direct_category_name = re.sub(
+                    r"^new\\s+", "", _direct_category_name, flags=re.IGNORECASE
+                ).strip()
+                if not _direct_category_name:
+                    _direct_category_match = None
+
         _category_names = detect_analytics_categories(latest_message)
         _category_name = (
             _explicit_category_match.group(1).strip()
             if _explicit_category_match
-            else (_category_names[0] if _category_names else None)
+            else (
+                _direct_category_name
+                if _direct_category_match
+                else (_category_names[0] if _category_names else None)
+            )
         )
         _budget_entities = {"budget_month": _det_today.strftime("%m-%Y")}
         if _starts_new_category:
