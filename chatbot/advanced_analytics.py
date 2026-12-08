@@ -438,6 +438,7 @@ _WOW_RE = re.compile(
     r"|\bweekly\s+spending(?:\s+patterns?)?\b"
     r"|\bweek[- ]by[- ]week\s+(?:spending|expenses?)\b"
     r"|\bweekly\s+patterns?\s+of\s+(?:my\s+)?spending\b"
+    r"|\b(?:compare|comparison|compared|trend)\b.*\b(?:last|past)\s+\w+\s+weeks\b"
 )
 _MOM_RE = re.compile(
     r"\bmonth[\s-]*(?:over|on|to)[\s-]*month\b|\bmom\b"
@@ -694,17 +695,29 @@ def _detect_yearly_summary(low, text, today, resolve_period):
         low,
     )
 
-    triggered = False
-    triggered = bool(re.search(
+    # "Which month had the highest spending?" needs the specific month and its
+    # figures; the dedicated highest-spending-month answer in graph.py gives
+    # that, so this broad yearly report must not claim the question.
+    if re.search(
         r"\bwhich\s+month\b.*\b(?:highest|most)\b.*\b(?:expenses?|spending)\b"
         r"|\bmonth\b.*\b(?:highest|most)\s+(?:expenses?|spending)\b",
         low,
-    ))
+    ) and not _detect_category(text):
+        return None
+
+    triggered = False
     if keyword and (_SPEND_WORD_RE.search(low) or _SUMMARY_WORD_RE.search(low)):
         triggered = True
     elif month_by_month and year_reference:
         triggered = True
-    elif year_reference and _SUMMARY_WORD_RE.search(low):
+    elif (
+        year_reference
+        and _SUMMARY_WORD_RE.search(low)
+        # "spending summary for November 2026" / "budget performance for
+        # Oct 2026" name one month: the year is part of that month, not a
+        # request for a yearly report.
+        and not (_has_month_word(low) and not re.search(r"\byear\b|\bytd\b", low))
+    ):
         triggered = True
     elif (
         year_reference
