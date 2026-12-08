@@ -9984,7 +9984,11 @@ def supervisor_node(state: FinSightState):
 
             if intent == "create_budget":
                 if not (entities.get("category_name") or entities.get("category")):
-                    response = "Which category would you like to set a budget for?"
+                    response = (
+                        "What would you like to name the new category?"
+                        if entities.get("new_category_flow")
+                        else "Which category would you like to set a budget for?"
+                    )
                 elif entities.get("budget_amount") is None:
                     category = entities.get("category_name") or entities.get("category")
                     response = f"What budget amount would you like to set for {category}?"
