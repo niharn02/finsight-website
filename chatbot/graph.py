@@ -6712,6 +6712,41 @@ def _supervisor_node_impl(state: FinSightState):
                 "response": "",
             }
 
+    # Continue the guided new-category flow across short clarification replies.
+    # The category and budget are created only after explicit approval.
+    if (
+        state.get("needs_clarification")
+        and previous_intent == "create_budget"
+        and previous_entities.get("new_category_flow")
+    ):
+        if not previous_entities.get("category_name"):
+            candidate_name = str(latest_message or "").strip()
+            candidate_name = re.sub(
+                r"^(?:the category name is|call it|name it|category name[:=]?)\s*",
+                "", candidate_name, flags=re.IGNORECASE,
+            ).strip(" .,:;")
+            if candidate_name and detect_amount_only(candidate_name) is None:
+                if len(candidate_name) > 40:
+                    response = "Category names can be up to 40 characters. Please provide a shorter name."
+                    return {
+                        "intent": "create_budget", "entities": previous_entities,
+                        "needs_clarification": True, "response": response,
+                        "messages": [AIMessage(content=response)],
+                    }
+                previous_entities["category_name"] = candidate_name
+                return {
+                    "intent": "create_budget", "entities": previous_entities,
+                    "needs_clarification": False, "response": "",
+                }
+        else:
+            clarified_amount = detect_amount_only(latest_message)
+            if clarified_amount is not None:
+                previous_entities["budget_amount"] = clarified_amount
+                return {
+                    "intent": "create_budget", "entities": previous_entities,
+                    "needs_clarification": False, "response": "",
+                }
+
     if (
         state.get("needs_clarification")
         and previous_intent == "create_budget"
@@ -6943,12 +6978,16 @@ def _supervisor_node_impl(state: FinSightState):
         r"^\s*(?:please\s+)?(?:set|create)\b.*\bbudget\b",
         latest_message, re.IGNORECASE,
     ))
+    _starts_new_category = bool(re.search(
+        r"^\s*(?:please\s+)?(?:create|add)\s+(?:a\s+)?new\s+category\b",
+        latest_message, re.IGNORECASE,
+    ))
     _creates_category_for_budget = bool(
         re.search(r"^\s*(?:please\s+)?(?:create|add)\s+(?:a\s+)?(?:new\s+)?category\b",
                   latest_message, re.IGNORECASE)
         and re.search(r"\bbudget\b", latest_message, re.IGNORECASE)
     )
-    if _starts_budget_creation or _creates_category_for_budget:
+    if _starts_budget_creation or _creates_category_for_budget or _starts_new_category:
         _amount_match = None
         for _candidate in re.finditer(
             r"(?:₹\s*|\brs\.?\s*|\bbudget\s+(?:of\s+)?(?:₹\s*|rs\.?\s*)?|\b(?:to|of|at|for)\s+(?:₹\s*|rs\.?\s*)?)"
@@ -6981,6 +7020,8 @@ def _supervisor_node_impl(state: FinSightState):
             else (_category_names[0] if _category_names else None)
         )
         _budget_entities = {"budget_month": _det_today.strftime("%m-%Y")}
+        if _starts_new_category:
+            _budget_entities["new_category_flow"] = True
         if _category_name:
             _budget_entities["category_name"] = _category_name
         if _amount_match:
@@ -11568,6 +11609,8 @@ def create_budget_preparation_node(state: FinSightState):
     raw_amount = entities.get("budget_amount")
 
     if not category_name:
+        if entities.get("new_category_flow"):
+            return _budget_clarification("What would you like to name the new category?")
         return _budget_clarification("Which category would you like to set a budget for?")
     if raw_amount is None:
         return _budget_clarification(f"What budget amount would you like to set for {category_name}?")
