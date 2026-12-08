@@ -7018,9 +7018,9 @@ def _supervisor_node_impl(state: FinSightState):
         _direct_category_match = None
         if not _explicit_category_match:
             _direct_category_match = re.search(
-                r"^\\s*(?:please\\s+)?(?:create|add|set\\s+up)\\s+"
-                r"(?:a\\s+|the\\s+)?"
-                r"([A-Za-z][A-Za-z0-9&' -]{0,39}?)\\s+budget\\b",
+                r"^\s*(?:please\s+)?(?:create|add|set\s+up)\s+"
+                r"(?:a\s+|the\s+)?"
+                r"([A-Za-z][A-Za-z0-9&' -]{0,39}?)\s+budget\b",
                 latest_message, re.IGNORECASE,
             )
             if _direct_category_match:
@@ -7028,7 +7028,7 @@ def _supervisor_node_impl(state: FinSightState):
                 # "Create a new Transport budget" should retain only the
                 # actual category name, not the introductory word "new".
                 _direct_category_name = re.sub(
-                    r"^new\\s+", "", _direct_category_name, flags=re.IGNORECASE
+                    r"^new\s+", "", _direct_category_name, flags=re.IGNORECASE
                 ).strip()
                 if not _direct_category_name:
                     _direct_category_match = None
