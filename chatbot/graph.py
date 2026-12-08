@@ -1244,14 +1244,41 @@ def analytics_node(state: FinSightState):
         try:
             result = get_monthly_spending_trend(start_date, end_date)
             months = result.get("months", [])
-            if months:
+            months_with_spending = [
+                item for item in months if float(item.get("total_spending") or 0) > 0
+            ]
+            if months_with_spending:
                 from datetime import datetime
-                highest = max(months, key=lambda item: float(item.get("total_spending") or 0))
-                highest_label = datetime.strptime(highest["month"], "%m-%Y").strftime("%B %Y")
-                response = (
-                    f"Your highest-spending month in {period_label} was **{highest_label}**, "
-                    f"with **₹{float(highest['total_spending']):,.2f}** spent."
+                highest = max(
+                    months_with_spending,
+                    key=lambda item: float(item.get("total_spending") or 0),
                 )
+                highest_total = float(highest["total_spending"])
+                highest_label = datetime.strptime(highest["month"], "%m-%Y").strftime("%B %Y")
+                tied = [
+                    datetime.strptime(item["month"], "%m-%Y").strftime("%B %Y")
+                    for item in months_with_spending
+                    if abs(float(item["total_spending"]) - highest_total) < 0.005
+                ]
+                if len(tied) > 1:
+                    headline = (
+                        f"Your highest-spending months in {period_label} were "
+                        f"**{' and '.join(tied)}**, each with **₹{highest_total:,.2f}** spent."
+                    )
+                else:
+                    headline = (
+                        f"Your highest-spending month in {period_label} was "
+                        f"**{highest_label}**, with **₹{highest_total:,.2f}** spent."
+                    )
+                lines = [headline, "", "**Month-by-month spending**"]
+                for item in months_with_spending:
+                    item_label = datetime.strptime(item["month"], "%m-%Y").strftime("%B %Y")
+                    detail = f"- {item_label}: ₹{float(item['total_spending']):,.2f}"
+                    if item.get("transaction_count") is not None:
+                        _n = int(item['transaction_count'])
+                        detail += f" ({_n} transaction{'s' if _n != 1 else ''})"
+                    lines.append(detail)
+                response = "\n".join(lines)
             else:
                 response = f"No spending was recorded in {period_label}."
         except Exception as error:
@@ -2360,7 +2387,7 @@ def analytics_node(state: FinSightState):
             if total_spending == 0:
                 response += (
                     f" No {category_name} transactions were recorded "
-                    f"during this month."
+                    f"during this period."
                 )
 
             return {
@@ -3047,22 +3074,43 @@ def detect_week_comparison_request(message, today=None):
 
 
 def detect_highest_spending_month_request(message, today=None):
-    """Detect the highest-spending month in the current year-to-date."""
+    """Detect 'which month had the highest spending' for a calendar year."""
     text = str(message or "").strip().casefold()
     if not re.search(
-        r"\b(?:highest|top|most expensive|biggest)\s+spending\s+months?\b"
-        r"|\bwhich month\b.*\b(?:spent the most|spend the most|highest spending)\b",
+        r"\b(?:highest|top|most\s+expensive|biggest|maximum)\s+spending\s+months?\b"
+        r"|\bwhich\s+month\b.*\b(?:spent\s+the\s+most|spend\s+the\s+most|spent\s+most|"
+        r"highest\s+spending|most\s+spending|biggest\s+spending|maximum\s+spending|"
+        r"highest\s+expenses?|most\s+expensive)\b"
+        r"|\bmonth\s+(?:with|had|has|saw)\s+(?:the\s+)?(?:highest|most|maximum|biggest)\s+"
+        r"(?:spending|expenses?)\b"
+        r"|\bmonth\s+(?:in\s+which|when)\s+i\s+(?:spent|spend)\s+the\s+most\b"
+        r"|\bwhich\s+month\b.*\b(?:highest|most)\b.*\b(?:expenses?|spending)\b"
+        r"|\bmonth\b.*\b(?:highest|most)\s+(?:expenses?|spending)\b",
         text,
     ):
         return None
-    from datetime import datetime
+    if re.search(r"\b(?:quarter|financial|fy|week|category|categories)\b", text):
+        return None
+    try:
+        if detect_analytics_category(text):
+            return None  # a category-specific question is answered elsewhere
+    except Exception:
+        return None
+    from datetime import date, datetime
     from zoneinfo import ZoneInfo
     today = today or datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    year = today.year
+    explicit_year = re.search(r"\b(20\d{2})\b", text)
+    if explicit_year:
+        year = int(explicit_year.group(1))
+    elif re.search(r"\b(?:last|previous)\s+year\b", text):
+        year = today.year - 1
+    end = today if year == today.year else date(year, 12, 31)
     return {
         "analytics_type": "highest_spending_month",
-        "start_date": today.replace(month=1, day=1).strftime("%d-%m-%Y"),
-        "end_date": today.strftime("%d-%m-%Y"),
-        "period_label": str(today.year),
+        "start_date": date(year, 1, 1).strftime("%d-%m-%Y"),
+        "end_date": end.strftime("%d-%m-%Y"),
+        "period_label": str(year),
     }
 
 
@@ -3367,6 +3415,72 @@ def resolve_transaction_followup(message, previous_intent, previous_entities, to
     return None
 
 
+
+# ======================================================================
+# Name-after-noun transaction searches and period labels
+# ("find a transaction 'lunch'", "search expense lunch last week")
+# ======================================================================
+
+_TXN_NOUN_ANY = r"(?:transactions?|expenses?|purchases?|payments?)"
+_NAME_BOUNDARY = re.compile(
+    r"\s+(?:for|in|during|from|between|on|using|via|through|paid|above|over|below|"
+    r"under|worth|at|with|by|since|until|till|to)\b"
+    r"|\s+(?:this|last|previous|current|past)\s+(?:\d+\s+)?(?:week|month|year|day)s?\b"
+    r"|\s+(?:today|yesterday)\b"
+    r"|\s+(?:january|february|march|april|june|july|august|september|sept|october|"
+    r"november|december|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec)\b"
+    r"|\s+\d{1,2}[-/]\d{1,2}[-/]\d{4}\b",
+    re.IGNORECASE,
+)
+
+
+def _extract_name_after_noun(message):
+    """
+    Return the expense name in requests where it FOLLOWS the noun:
+      "find a transaction 'lunch'", "search for expense lunch last week",
+      "show transactions named Zepto between 1 Dec and 5 Dec".
+    Returns None when the text after the noun is only a period or filter.
+    "transaction" and "expense" (and purchase/payment) are interchangeable.
+    """
+    text = str(message or "").strip()
+    match = re.search(
+        r"\b(?:find|search(?:\s+for)?|look\s*up|show|list|get|display|check)\s+"
+        r"(?:me\s+)?(?:(?:a|an|the|my|all|any)\s+)*"
+        + _TXN_NOUN_ANY +
+        r"\s+(?:(?:named|called|titled|for|with\s+(?:the\s+)?name|of|matching|like)\s+)?"
+        r"(?P<rest>\S.*)$",
+        text, re.IGNORECASE,
+    )
+    if not match:
+        return None
+    rest = match.group("rest").strip()
+    quoted = re.match(r"[\"“'‘](?P<q>[^\"”'’]+)[\"”'’]", rest)
+    if quoted:
+        name = quoted.group("q").strip()
+    else:
+        padded = " " + rest
+        boundary = _NAME_BOUNDARY.search(padded)
+        name = (padded[:boundary.start()] if boundary else padded).strip()
+        name = name.strip(" \t.,!?:;\"'“”‘’")
+    if not name or len(name) > 60:
+        return None
+    if name.casefold() in {"a", "an", "the", "my", "all", "any", "me", "it", "them",
+                           "everything", "all of them"}:
+        return None
+    return name
+
+
+def _label_for_period(start, end, text=""):
+    """Readable label that never presents a week or a range as a whole month."""
+    if start == end:
+        return start.strftime("%d %B %Y")
+    if re.search(r"\b(?:week|between|from)\b", str(text), re.IGNORECASE) or (
+        (start.year, start.month) != (end.year, end.month)
+    ):
+        return f"{start.strftime('%d %b %Y')} – {end.strftime('%d %b %Y')}"
+    return start.strftime("%B %Y")
+
+
 def _build_transaction_filters(message, today=None):
     """
     Extract every transaction filter from a message with no verb gating.
@@ -3396,6 +3510,7 @@ def _build_transaction_filters(message, today=None):
     scrubbed_lowered = scrubbed.casefold()
 
     # Category from the user's actual category list.
+    available_categories = []
     try:
         available_categories = get_categories()
         matched_categories = [
@@ -3441,9 +3556,38 @@ def _build_transaction_filters(message, today=None):
         # The category word is part of the searched phrase, not a filter.
         entities.pop("category_name", None)
 
+    # Name that follows the noun: "find a transaction 'lunch'".
+    trailing_name = None if explicit_phrase else _extract_name_after_noun(text)
+    if trailing_name:
+        if (
+            detected_payment_method
+            and trailing_name.casefold() == detected_payment_method.casefold()
+        ):
+            trailing_name = None
+    if trailing_name:
+        category_hit = next(
+            (
+                str(item.get("category_name"))
+                for item in available_categories
+                if item.get("category_name")
+                and str(item["category_name"]).casefold() == trailing_name.casefold()
+            ),
+            None,
+        )
+        if category_hit:
+            entities["category_name"] = category_hit
+        else:
+            entities["expense_name"] = trailing_name
+            # A category word inside the searched name is part of that name.
+            if entities.get("category_name") and (
+                entities["category_name"].casefold() in trailing_name.casefold()
+            ):
+                entities.pop("category_name", None)
+        entities["show_period"] = True
+
     # Merchant / expense name from "Find my Swiggy transactions".
     name_match = None
-    if not explicit_phrase:
+    if not explicit_phrase and not trailing_name:
         name_match = re.search(
             r"\b(?:find|search\s+for|look\s+up|show|list|get|what\s+(?:was|is|were|are)|which\s+(?:was|is))\s+"
             r"(?:me\s+)?(?:all\s+)?(?:my\s+)?(.+?)\s+(?:transactions?|expenses?|purchases?|payments?)\b",
@@ -3476,6 +3620,7 @@ def _build_transaction_filters(message, today=None):
             "", candidate_name, flags=re.IGNORECASE,
         ).strip()
         generic_name_terms = {
+            "a", "an", "any",
             "all", "my", "all my", "recent", "latest", "last", "newest",
             "expenses", "transactions", "purchases", "payments", "me", "the",
         }
@@ -3535,6 +3680,10 @@ def _build_transaction_filters(message, today=None):
             entities["amount_filter"] = float(exact_match.group(1).replace(",", ""))
 
     # Dates (recency phrase already removed from `scrubbed`).
+    # ISO dates (2026-12-01) become DD-MM-YYYY so ranges such as
+    # "from 2026-12-01 to 2026-12-03" are understood too.
+    scrubbed = re.sub(r"\b(20\d{2})-(\d{2})-(\d{2})\b", r"\3-\2-\1", scrubbed)
+    scrubbed_lowered = scrubbed.casefold()
     target_date = None
     if re.search(r"\bday\s+before\s+yesterday\b", scrubbed_lowered):
         target_date = today - timedelta(days=2)
@@ -3543,7 +3692,13 @@ def _build_transaction_filters(message, today=None):
     elif re.search(r"\btoday\b", scrubbed_lowered):
         target_date = today
     else:
-        date_match = re.search(r"\b(\d{1,2})[-/](\d{1,2})[-/](\d{4})\b", scrubbed)
+        # Two numeric dates form a range ("from 01-12-2026 to 03-12-2026"),
+        # not a single-day filter.
+        _numeric_dates = re.findall(r"\b\d{1,2}[-/]\d{1,2}[-/]\d{4}\b", scrubbed)
+        date_match = (
+            re.search(r"\b(\d{1,2})[-/](\d{1,2})[-/](\d{4})\b", scrubbed)
+            if len(_numeric_dates) == 1 else None
+        )
         if date_match:
             try:
                 day, month, year = map(int, date_match.groups())
@@ -3577,14 +3732,17 @@ def _build_transaction_filters(message, today=None):
                 scrubbed_lowered, re.IGNORECASE,
             ))
             if has_period_reference:
-                start_date, end_date = _resolve_analytics_period(scrubbed, today=today)
+                # "between 1st Dec and 5th Dec" -> "between 1 Dec and 5 Dec".
+                period_text = re.sub(r"(?<=\d)(?:st|nd|rd|th)\b", "", scrubbed, flags=re.IGNORECASE)
+                start_date, end_date = _resolve_analytics_period(period_text, today=today)
                 entities["start_date"] = start_date.strftime("%d-%m-%Y")
                 entities["end_date"] = end_date.strftime("%d-%m-%Y")
-                entities["period_label"] = (
-                    start_date.strftime("%B %Y")
-                    if (start_date.year, start_date.month) == (end_date.year, end_date.month)
-                    else f"{start_date.strftime('%d %b %Y')} – {end_date.strftime('%d %b %Y')}"
-                )
+                entities["period_label"] = _label_for_period(start_date, end_date, period_text)
+                if re.search(
+                    r"\b(?:this|current|last|previous)\s+week\b|\b(?:between|from)\s+\d{1,2}\b",
+                    scrubbed_lowered,
+                ):
+                    entities["show_period"] = True
 
     # A dated recency query is scoped by its dates, not by the "recent" default.
     if entities.get("period") == "recent" and entities.get("start_date"):
@@ -4769,8 +4927,10 @@ def detect_category_spending_request(
     # Recognise period-only follow-ups such as "And this month?"
     period_followup_pattern = re.compile(
         r"^\s*(?:and\s+|what\s+about\s+|how\s+about\s+)?"
-        r"(?:this\s+month|this|last\s+month|last|"
-        r"current\s+month|current|previous\s+month|previous)"
+        r"(?:this\s+month|this\s+week|this|last\s+month|last\s+week|last|"
+        r"current\s+month|current\s+week|current|previous\s+month|"
+        r"previous\s+week|previous|"
+        r"(?:the\s+)?(?:last|past|previous)\s+\w+\s+(?:days?|weeks?|months?))"
         r"\s*[?.!]*\s*$",
         re.IGNORECASE
     )
@@ -4821,9 +4981,16 @@ def detect_category_spending_request(
     # A category-only follow-up retains the previous period unless the
     # user supplied a new period in this message.
     has_period = bool(
-        re.search(r"\b(?:this|current|last|previous)\s+month\b", message_lower)
+        re.search(r"\b(?:this|current|last|previous)\s+(?:month|week)\b", message_lower)
         or re.search(r"\b(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec)\b", message_lower)
         or re.search(r"\b(?:between|from)\s+\d{1,2}\b", message_lower)
+        # Rolling periods: "last 4 weeks", "past 2 weeks", "last 30 days".
+        or re.search(
+            r"\b(?:last|past|previous)\s+(?:\d{1,3}|one|two|three|four|five|six|seven|"
+            r"eight|nine|ten|eleven|twelve|fifteen|twenty|thirty)\s+"
+            r"(?:days?|weeks?|months?)\b",
+            message_lower,
+        )
     )
     if previous_period and not has_period:
         start_text = previous_period.get("start_date")
@@ -4832,7 +4999,15 @@ def detect_category_spending_request(
     else:
         start_text = start.strftime("%d-%m-%Y")
         end_text = end.strftime("%d-%m-%Y")
-        label = start.strftime("%B %Y")
+        # A week or an explicit range must not be labelled as a whole month.
+        label = (
+            _label_for_period(start, end, message_lower)
+            if re.search(
+                r"\b(?:weeks?|days?|between|from)\b|\b(?:last|past|previous)\s+\w+\s+months?\b",
+                message_lower,
+            )
+            else start.strftime("%B %Y")
+        )
 
     return {
         "analytics_type": "category_spending",
@@ -5667,8 +5842,285 @@ def detect_monthly_total_comparison_request(message, today=None):
     }
 
 
+
+# ======================================================================
+# Targeted request detectors
+#   - single highest expense (not a top-5 list)
+#   - budget status for a category that does not exist
+#   - spending summary for one named month
+#   - payment-method-wise spending
+#   - highest-spending month of a year
+#   - week-by-week comparison over the last N weeks
+# ======================================================================
+
+_MONTH_NAMES_RE = (
+    r"january|february|march|april|may|june|july|august|september|sept|"
+    r"october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec"
+)
+_WEEK_COUNT_WORDS = {
+    "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
+    "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12,
+}
+
+
+def _ist_today():
+    return _dt.datetime.now(_dt.timezone(_dt.timedelta(hours=5, minutes=30))).date()
+
+
+def _resolve_month_reference(text, today=None):
+    """Resolve 'November 2026', 'in nov', '11-2026', 'this month', 'last month'."""
+    today = today or _ist_today()
+    t = str(text or "").casefold()
+    year = month = None
+    numeric = re.search(r"(?<![\d/-])(0?[1-9]|1[0-2])[-/](20\d{2})(?!\d)", t)
+    named_with_year = re.search(rf"\b({_MONTH_NAMES_RE})\.?,?\s+(20\d{{2}})\b", t)
+    named_after_preposition = re.search(
+        rf"\b(?:for|in|of|during)\s+({_MONTH_NAMES_RE})\b(?!\s*\d)", t
+    )
+    if numeric:
+        month, year = int(numeric.group(1)), int(numeric.group(2))
+    elif named_with_year:
+        month, year = _MONTH_LOOKUP[named_with_year.group(1)], int(named_with_year.group(2))
+    elif named_after_preposition:
+        month, year = _MONTH_LOOKUP[named_after_preposition.group(1)], today.year
+    elif re.search(r"\b(?:this|current)\s+month\b", t):
+        month, year = today.month, today.year
+    elif re.search(r"\b(?:last|previous)\s+month\b", t):
+        first = today.replace(day=1)
+        previous = first - _dt.timedelta(days=1)
+        month, year = previous.month, previous.year
+    if not month:
+        return None
+    start = _dt.date(year, month, 1)
+    if (year, month) == (today.year, today.month):
+        end = today
+    else:
+        end = start.replace(day=calendar.monthrange(year, month)[1])
+    return start, end
+
+
+def _has_explicit_period(text):
+    return bool(re.search(
+        r"\b(?:this|current|last|previous)\s+(?:week|month|year)\b|\btoday\b|\byesterday\b"
+        r"|\b(?:between|from)\s+\d|\b\d{1,2}[-/]\d{1,2}[-/]\d{4}\b|\b20\d{2}\b"
+        rf"|\b(?:for|in|of|during)\s+(?:{_MONTH_NAMES_RE})\b",
+        str(text or ""), re.IGNORECASE,
+    ))
+
+
+def _single_highest_expense_request(message):
+    """'What is my highest expense?' asks for ONE transaction, not a top-5 list."""
+    text = str(message or "")
+    if not re.search(
+        r"\b(?:highest|largest|biggest|costliest|most\s+expensive|maximum)\s+"
+        r"(?:single\s+|individual\s+)?(?:expense|transaction|purchase)\b",
+        text, re.IGNORECASE,
+    ):
+        return None
+    if re.search(
+        r"\b(?:add|record|log|edit|update|change|delete|remove|compare|versus|vs|"
+        r"average|percentage|how\s+many|count|budget)\b",
+        text, re.IGNORECASE,
+    ):
+        return None
+    try:
+        if detect_analytics_category(text):
+            return None
+    except Exception:
+        return None
+
+    entities = {"query_type": "highest", "period": "all"}
+    method = _extract_payment_method_filter(text)
+    if method:
+        entities["payment_method"] = method
+    if re.search(r"\b(?:this|current)\s+month\b", text, re.IGNORECASE):
+        entities["period"] = "current_month"
+    elif re.search(r"\b(?:last|previous)\s+month\b", text, re.IGNORECASE):
+        entities["period"] = "last_month"
+    elif _has_explicit_period(text):
+        try:
+            start, end = _resolve_analytics_period(text)
+        except ValueError:
+            return None
+        entities.update({
+            "start_date": start.strftime("%d-%m-%Y"),
+            "end_date": end.strftime("%d-%m-%Y"),
+            "period_label": _label_for_period(start, end, text),
+            "show_period": True,
+        })
+    return {
+        "intent": "transaction_query", "entities": entities,
+        "needs_clarification": False, "response": "",
+    }
+
+
+_GENERIC_BUDGET_WORDS = {
+    "monthly", "overall", "total", "current", "my", "the", "whole", "entire",
+    "category", "categories", "category-wise", "category wise", "daily", "weekly",
+    "remaining", "annual", "yearly", "month", "this", "last", "all", "each",
+    "every", "a", "an", "expense", "expenses", "spending", "full", "complete",
+}
+
+
+def _unknown_budget_category_request(message):
+    """'Show my Medicine budget status' where Medicine is not a category."""
+    text = str(message or "")
+    if not re.search(r"\bbudget\b", text, re.IGNORECASE):
+        return None
+    if re.search(
+        r"\b(?:set|create|update|change|edit|delete|remove|increase|raise|decrease|"
+        r"reduce|lower|cut|add)\b", text, re.IGNORECASE,
+    ):
+        return None
+    candidate = None
+    patterns = (
+        r"\b(?:show|check|view|get|display|what(?:'s|\s+is)|how(?:'s|\s+is))\s+(?:me\s+)?(?:my\s+)?"
+        r"(?P<c>[A-Za-z][A-Za-z&' -]{1,40}?)\s+budget\b",
+        r"\b(?:left|remaining)\s+in\s+(?:my\s+)?(?P<c>[A-Za-z][A-Za-z&' -]{1,40}?)\s+budget\b",
+        r"\bbudget\s+(?:status|utili[sz]ation|summary|limit|remaining)?\s*(?:for|of|on)\s+(?:my\s+)?"
+        r"(?P<c>[A-Za-z][A-Za-z&' -]{1,40}?)(?=\s+(?:in|for|this|last|during|of)\b|\s*[?.!,]*$)",
+    )
+    for pattern in patterns:
+        found = re.search(pattern, text, re.IGNORECASE)
+        if found:
+            candidate = found.group("c").strip(" -'")
+            break
+    if not candidate:
+        return None
+    words = candidate.casefold().split()
+    if (
+        not words or len(words) > 3
+        or all(word in _GENERIC_BUDGET_WORDS for word in words)
+        or any(word in _GENERIC_BUDGET_WORDS for word in words)
+        or re.search(rf"\b(?:{_MONTH_NAMES_RE}|week|year|today|yesterday|status|utili[sz]ation)\b",
+                     candidate, re.IGNORECASE)
+    ):
+        return None
+    try:
+        if any(
+            str(item.get("category_name", "")).casefold() == candidate.casefold()
+            for item in get_categories()
+        ):
+            return None  # a real category: the normal budget flow handles it
+    except Exception:
+        return None
+    month = _resolve_month_reference(text)
+    budget_month = (month[0] if month else _ist_today()).strftime("%m-%Y")
+    return {
+        "intent": "budget_query",
+        "entities": {
+            "query_type": "category_status",
+            "category_name": candidate.title(),
+            "budget_month": budget_month,
+        },
+        "needs_clarification": False, "response": "",
+    }
+
+
+def _month_spending_summary_request(message):
+    """'Show my spending summary for November 2026' -> that month only."""
+    text = str(message or "")
+    if not re.search(
+        r"\b(?:spending|expenses?)\s+summary\b|\bsummary\s+of\s+(?:my\s+)?(?:spending|expenses?)\b"
+        r"|\bmonthly\s+summary\b",
+        text, re.IGNORECASE,
+    ):
+        return None
+    if re.search(
+        r"\b(?:year|yearly|annual|annually|ytd|week|weekly|quarter|financial|compare|"
+        r"comparison|category|categories|payment|budget|trend)\b", text, re.IGNORECASE,
+    ):
+        return None
+    month = _resolve_month_reference(text)
+    if not month:
+        return None
+    start, end = month
+    return {
+        "intent": "analytics",
+        "entities": {
+            "analytics_type": "spending_summary",
+            "start_date": start.strftime("%d-%m-%Y"),
+            "end_date": end.strftime("%d-%m-%Y"),
+            "period_label": start.strftime("%B %Y"),
+        },
+        "needs_clarification": False, "response": "",
+    }
+
+
+def _payment_method_wise_request(message):
+    """'Show my payment-method-wise spending.'"""
+    text = str(message or "")
+    if not re.search(
+        r"\bpayment[\s-]*methods?[\s-]*wise\b"
+        r"|\b(?:by|per|across|for\s+each|each)\s+payment[\s-]*methods?\b"
+        r"|\bpayment[\s-]*methods?\s+(?:wise\s+)?(?:spending|expenses?|breakdown|split|summary|totals?)\b"
+        r"|\b(?:spending|expenses?)\s+(?:by|per)\s+payment\b",
+        text, re.IGNORECASE,
+    ):
+        return None
+    if re.search(
+        r"\b(?:compare|comparison|versus|vs|most|least|often|frequently|how\s+many|"
+        r"add|record|log|edit|update|change|delete|remove|transactions?|"
+        r"upi|cash|credit|debit|net\s+banking|card)\b",
+        text, re.IGNORECASE,
+    ):
+        return None
+    try:
+        start, end = _resolve_analytics_period(text)
+    except ValueError:
+        return None
+    label = (
+        start.strftime("%B %Y")
+        if start != end and not re.search(r"\bweek\b", text, re.IGNORECASE)
+        and (start.year, start.month) == (end.year, end.month)
+        else _label_for_period(start, end, text)
+    )
+    return {
+        "intent": "analytics",
+        "entities": {
+            "analytics_type": "payment_method_analysis",
+            "start_date": start.strftime("%d-%m-%Y"),
+            "end_date": end.strftime("%d-%m-%Y"),
+            "period_label": label,
+        },
+        "needs_clarification": False, "response": "",
+    }
+
+
+def _targeted_request(message):
+    """Run the targeted detectors; return a supervisor state update or None."""
+    for detector in (
+        _single_highest_expense_request,
+        _unknown_budget_category_request,
+        _month_spending_summary_request,
+        _payment_method_wise_request,
+        _highest_spending_month_state,
+    ):
+        try:
+            result = detector(message)
+        except ValueError:
+            result = None
+        if result:
+            return result
+    return None
+
+
+def _highest_spending_month_state(message):
+    entities = detect_highest_spending_month_request(message)
+    if not entities:
+        return None
+    return {
+        "intent": "analytics", "entities": entities,
+        "needs_clarification": False, "response": "",
+    }
+
+
 def _deterministic_read_only_request(message):
     """Classify supported read-only analytics without relying on Groq JSON."""
+    targeted = _targeted_request(message)
+    if targeted:
+        return targeted
+
     monthly_comparison = detect_monthly_total_comparison_request(message)
     if monthly_comparison:
         return {
@@ -5709,7 +6161,7 @@ def _deterministic_read_only_request(message):
     # handler below; the generic total-spending detector also matches them.
     requested_category = detect_analytics_category(message)
     category_total_question = bool(re.search(
-        r"\b(?:how\s+much\s+(?:have|did)\s+i\s+spent?|"
+        r"\b(?:how\s+much\s+(?:have|did)\s+i\s+spen[dt]|"
         r"what\s+did\s+i\s+spend|show\s+(?:me\s+)?(?:my\s+)?)\b",
         str(message or ""),
         re.IGNORECASE,
@@ -5955,7 +6407,30 @@ def _supervisor_node_impl(state: FinSightState):
                 "messages": [AIMessage(content=response)],
             }
 
-        if followup_state == "awaiting_change_decision":
+        # The user answered "anything else to change?" with the change itself
+        # (for example "name=Formal Shirt, amount=1900"). Use those details now
+        # instead of asking for Yes/No and then asking for them again.
+        _details_given = False
+        if (
+            followup_kind == "edit"
+            and followup_state == "awaiting_change_decision"
+            and decision == "unclear"
+            and state.get("selected_transaction")
+        ):
+            _edit_labels = (
+                r"expense\s+name|name|merchant|amount|category|expense\s+date|date|"
+                r"payment\s+method|payment|notes?"
+            )
+            _stripped = str(latest_message).strip()
+            if (
+                re.search(rf"\b(?:{_edit_labels})\s*[:=]", _stripped, re.IGNORECASE)
+                or re.fullmatch(rf"(?:{_edit_labels})", _stripped, re.IGNORECASE)
+            ):
+                _details_given = True
+                entities.pop(followup_state_key, None)
+                state = {**state, "entities": entities}
+
+        if followup_state == "awaiting_change_decision" and not _details_given:
             if decision == "approved":
                 entities[followup_state_key] = "awaiting_change_details"
                 response = (
@@ -6252,8 +6727,13 @@ def _supervisor_node_impl(state: FinSightState):
         )
         and classify_approval_response(latest_message) == "approved"
     ):
-        previous_entities.pop("budget_amount", None)
+        # Keep the amount from the original request (for example ₹6,000);
+        # the user has already told us the figure they want.
+        if previous_entities.get("budget_amount") is None:
+            previous_entities["budget_amount"] = previous_entities.pop("new_budget_amount", None)
         previous_entities.pop("new_budget_amount", None)
+        if previous_entities.get("budget_amount") is None:
+            previous_entities.pop("budget_amount", None)
         return {
             "intent": "edit_budget",
             "entities": previous_entities,
@@ -6433,7 +6913,9 @@ def _supervisor_node_impl(state: FinSightState):
     ))
     _wants_listing = bool(re.search(
         r"\b(?:transactions?|purchases?)\b", latest_message, re.IGNORECASE
-    )) or _expense_name_listing or (
+    )) or _expense_name_listing or bool(
+        _extract_name_after_noun(latest_message)
+    ) or (
         bool(detect_analytics_category(latest_message))
         and re.search(r"\b(?:show|list|find|display|search)\b.*\bexpenses?\b",
                       latest_message, re.IGNORECASE)
@@ -6538,6 +7020,14 @@ def _supervisor_node_impl(state: FinSightState):
             "needs_clarification": False, "response": ""
         }
 
+    # Targeted requests that the advanced detectors below would otherwise
+    # answer with the wrong scope (top-5 instead of the highest expense,
+    # year-to-date instead of one month, and so on).
+    _targeted = _targeted_request(latest_message)
+    if _targeted:
+        print("[DEBUG] Targeted request detected:", _targeted, flush=True)
+        return _targeted
+
     # --------------------------------------------------
     # Advanced analytics: yearly, year-over-year, week/month trends, weekday
     # patterns, spending insights and budget analysis. Resolved
@@ -6579,6 +7069,20 @@ def _supervisor_node_impl(state: FinSightState):
             "response": response,
             "messages": [AIMessage(content=response)],
         }
+
+    # "Analyse my budget performance for Oct 2026" also contains a bare year;
+    # answer the budget analysis only, not an extra yearly report.
+    if (
+        len(advanced_requests) > 1
+        and re.search(r"\bbudget\b", latest_message, re.IGNORECASE)
+        and not re.search(r"\b(?:year|yearly|annual|annually|ytd)\b", latest_message, re.IGNORECASE)
+    ):
+        _budget_only = [
+            item for item in advanced_requests
+            if "budget" in str(item.get("analytics_type", "")).casefold()
+        ]
+        if _budget_only:
+            advanced_requests = _budget_only[:1]
 
     if len(advanced_requests) == 1:
         advanced_request = advanced_requests[0]
@@ -6637,7 +7141,7 @@ def _supervisor_node_impl(state: FinSightState):
     # Resolve the category first so the analytics node applies its category ID.
     requested_category = detect_analytics_category(latest_message)
     category_total_question = bool(re.search(
-        r"\b(?:how\s+much\s+(?:have|did)\s+i\s+spent?|"
+        r"\b(?:how\s+much\s+(?:have|did)\s+i\s+spen[dt]|"
         r"what\s+did\s+i\s+spend|"
         r"show\s+(?:me\s+)?(?:my\s+)?)\b",
         latest_message,
@@ -8951,10 +9455,12 @@ def _supervisor_node_impl(state: FinSightState):
             flush=True
         )
 
-        # The original amount belongs to the rejected create request, not
-        # the new edit. Ask for and capture the replacement amount explicitly.
-        previous_entities.pop("budget_amount", None)
+        # Keep the amount the user already gave in the create request.
+        if previous_entities.get("budget_amount") is None:
+            previous_entities["budget_amount"] = previous_entities.pop("new_budget_amount", None)
         previous_entities.pop("new_budget_amount", None)
+        if previous_entities.get("budget_amount") is None:
+            previous_entities.pop("budget_amount", None)
         return {
             "intent": "edit_budget",
             "entities": previous_entities,
@@ -9854,8 +10360,7 @@ def budget_query_node(state: FinSightState):
                     for category in available_categories
                 )
                 response = (
-                    f"I couldn't find a category named **{category_name}** "
-                    "in your FinSight categories.\n\n"
+                    f"No such category exists: **{category_name}**.\n\n"
                     f"Available categories: {available_names}."
                 )
                 return {
@@ -10809,6 +11314,24 @@ def transaction_query_node(state: FinSightState):
         response = (
             f"No transactions were found for {period_label}."
         )
+        if entities.get("show_period"):
+            searched_name = (
+                entities.get("expense_name") or entities.get("merchant")
+                or entities.get("merchant_name") or entities.get("expense")
+                or entities.get("name")
+            )
+            scope = ""
+            if searched_name:
+                scope = f" matching **{str(searched_name).strip()}**"
+            elif category_filter:
+                scope = f" in **{category_filter}**"
+            if payment_method_filter:
+                scope += f" paid by {payment_method_filter}"
+            when = entities.get("period_label")
+            response = (
+                f"No transactions{scope} were found"
+                + (f" for {when}." if when else ".")
+            )
 
         return {
             "response": response,
@@ -10892,6 +11415,14 @@ def transaction_query_node(state: FinSightState):
             f"Transactions — {_qualifiers}" if _qualifiers
             else "Your Recent Transactions"
         )
+
+    # Make the searched week / date range visible in the heading.
+    if (
+        entities.get("show_period")
+        and entities.get("period_label")
+        and str(entities["period_label"]) not in heading
+    ):
+        heading += f" — {entities['period_label']}"
 
     # Tell the user when fewer records exist than they asked for.
     shortfall_note = ""
