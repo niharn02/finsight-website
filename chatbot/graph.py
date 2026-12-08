@@ -9899,6 +9899,32 @@ def supervisor_node(state: FinSightState):
                 "needs_clarification": True, "response": response,
                 "messages": [AIMessage(content=response)]}
 
+    # A clarification turn must always produce a user-visible message.
+    # LLM structured output can occasionally mark clarification as required
+    # without supplying a clarification_question.
+    if isinstance(result, dict) and result.get("needs_clarification"):
+        response = result.get("response")
+        if not isinstance(response, str) or not response.strip():
+            intent = result.get("intent") or state.get("intent")
+            entities = result.get("entities") or state.get("entities") or {}
+
+            if intent == "create_budget":
+                if not (entities.get("category_name") or entities.get("category")):
+                    response = "Which category would you like to set a budget for?"
+                elif entities.get("budget_amount") is None:
+                    category = entities.get("category_name") or entities.get("category")
+                    response = f"What budget amount would you like to set for {category}?"
+                else:
+                    response = "Could you clarify the category budget details?"
+            else:
+                response = "Could you clarify what you would like me to do?"
+
+            result = {
+                **result,
+                "response": response,
+                "messages": [AIMessage(content=response)],
+            }
+
     return {**reset, **result}
 
 
@@ -13235,6 +13261,12 @@ def route_after_supervisor(state: FinSightState):
         # Otherwise, the supervisor's clarification is necessary.
         return "end"
 
+    # Route category-budget creation to its preparation node even when
+    # required details are missing. The preparation node asks for the
+    # category or amount and returns a concrete clarification message.
+    if intent == "create_budget":
+        return "create_budget_preparation"
+
     # Other requests requiring clarification should wait for the user.
     if state.get("needs_clarification"):
         return "end"
@@ -13254,10 +13286,6 @@ def route_after_supervisor(state: FinSightState):
     # Route monthly spending comparison questions.
     if intent == "analytics":
         return "analytics"
-
-    # Route new monthly budget creation requests.
-    if intent == "create_budget":
-        return "create_budget_preparation"
 
     # Route existing monthly budget updates.
     if intent in ("edit_budget", "delete_budget"):
